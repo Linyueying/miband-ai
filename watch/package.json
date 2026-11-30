@@ -1,0 +1,18 @@
+{
+  "name": "bandai-rpk",
+  "version": "1.0.0",
+  "description": "BandAI 手环端（Vela 快应用）；输入法用 NEORUAA/Vela_input_method（MIT），已关词库只出单字",
+  "engines": {
+    "node": ">=8.10"
+  },
+  "scripts": {
+    "start": "aiot start --watch",
+    "build": "aiot build --complete-feature --enable-jsc",
+    "release": "aiot release --complete-feature --enable-jsc",
+    "lint": "eslint --format codeframe --ext .ux,.js src/"
+  },
+  "devDependencies": {
+    "@aiot-toolkit/jsc": "^1.0.10",
+    "aiot-toolkit": "^2.0.5"
+  }
+}

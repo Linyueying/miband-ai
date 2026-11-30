@@ -1,0 +1,10 @@
+<script>
+export default {
+  onCreate() {
+    console.log('BandAI app created')
+  },
+  onDestroy() {
+    console.log('BandAI app destroyed')
+  }
+}
+</script>

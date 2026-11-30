@@ -1,0 +1,799 @@
+<import name="input-method" src="../../components/InputMethod/InputMethod.ux"></import>
+<template>
+  <div class="chatwrap">
+    <!-- 顶部：标题 + 构建标记 + 状态，压成一行 -->
+    <div class="head" if="{{!chipsOpen}}">
+      <text class="title">BandAI</text>
+      <text class="tag">· c15</text>
+      <text class="meta">{{metaText}}</text>
+    </div>
+
+    <!-- 对话区：一排一排的纯文字（用户: / AI:），单列左对齐，上下滚动 -->
+    <scroll id="list" class="list" scroll-y="true" scroll-top="{{scrollTop}}" if="{{!chipsOpen}}">
+      <text class="empty" if="{{list.length === 0 && !draftOpen}}">点上面输入框开始对话</text>
+      <text class="msg {{$item.cls}}" style="height: {{$item.h}}px; margin-top: {{$item.mt}}px;" for="{{list}}">{{$item.line}}</text>
+      <!-- 等回包时的提示，避免用户以为卡死 -->
+      <text class="msg think" if="{{thinking}}" style="height: {{thinkH}}px;">{{thinkText}}</text>
+    </scroll>
+
+    <!-- 正在输入的内容：独立的草稿区，不再塞进 #list（塞进列表里就会跟着列表一起滚到键盘下面去）。
+         只在键盘打开、有内容时渲染；最多 3 行，超了只在这个框里自己滚，#list 一根手指都不碰。 -->
+    <scroll class="draftbox" scroll-y="true" scroll-top="{{draftTop}}" if="{{kb && !chipsOpen && draftOpen}}">
+      <text class="msg me" style="height: {{$item.h}}px; margin-top: {{$item.mt}}px;" for="{{draftList}}">{{$item.line}}</text>
+    </scroll>
+
+    <!-- 快捷短语：整屏选择页（大按钮，一屏 6~7 条，多了上下滚） -->
+    <div class="chipfull" if="{{chipsOpen}}">
+      <div class="ch-head">
+        <text class="ch-title">快捷短语</text>
+        <text class="ch-close" onclick="toggleChips">收起</text>
+      </div>
+      <scroll id="chiplist" class="ch-list" scroll-y="true">
+        <div class="ch-item" for="{{chips}}" onclick="useChip($item)">
+          <text class="ch-item-t">{{$item}}</text>
+        </div>
+        <text class="ch-empty" if="{{chips.length === 0}}">手机端还没配快捷短语</text>
+      </scroll>
+    </div>
+
+    <!-- 输入行 -->
+    <div class="bar" if="{{!chipsOpen}}">
+      <div class="input" onclick="openKb">
+        <text class="input-t">{{input ? '正在输入 · 见上方' : (kb ? '点这里收起键盘' : '点这里输入…')}}</text>
+      </div>
+      <div class="send" onclick="send"><text class="send-t">发送</text></div>
+    </div>
+
+    <!-- 工具行：开新对话只能退出手环应用重进（每次进都是新 session） -->
+    <div class="tools" if="{{!kb && !chipsOpen}}">
+      <div class="tbtn" onclick="toggleChips"><text class="tbtn-t">短语</text></div>
+      <div class="tbtn tbtn2" onclick="clearAll"><text class="tbtn-t tbtn-t2">清屏</text></div>
+    </div>
+
+    <div class="kbpad" if="{{kb && !chipsOpen}}"></div>
+
+    <!-- 键盘：小米 Vela 输入法组件（NEORUAA/Vela_input_method，MIT），词库已关，只出单字 -->
+    <input-method hide="{{!kb}}" keyboardtype="QWERTY" maxlength="5" vibratemode="short"
+      screentype="pill-shaped"
+      @complete="onComplete" @delete="onDelete" @key-down="onKeyDown"></input-method>
+  </div>
+</template>
+
+<script>
+import interconnect from '@system.interconnect'
+import storage from '@system.storage'
+import { hello, chatReq, clearCtx, pong, normalize, readRes, readHello, readAck, draftBlocks } from '../../common/proto.js'
+
+// ---------- 折行：212 设计宽、左右各 14 内边距，正文 184px；15px 汉字一行 12 个 ----------
+const LINE_W = 168   // 保守折行：184px 正文区里 15px 汉字最多 12 个，留 16px 余量按 11 个字算（宁可提前换行也不能溢出）
+const LINE_H = 20
+const BLOCK_LINES = 12   // 一块最多几行：单节点写太长时 Vela 只画到节点高度附近，超出部分看不到
+const BLOCK_PAD = 4      // 每块多给 4px 余量，折行/行距的小误差只落在一块内
+// 折行规则本体（chWidth / 标点禁则 / wrapText）搬到了 ../../common/proto.js：
+// 只有挪成纯函数才能单测「草稿拆成几块、每块多高」，规则一行都没改。
+
+// ---------- 稳定性参数 ----------
+const ACK_WAIT = 6000         // 发出去 6 秒没收到 chat_ack 就当没送到，重发同一个 rid
+const FAST_RESEND = 4         // 前 4 次快速重发（6 秒一次）
+const SLOW_RESEND = 15000     // 之后每 15 秒再试
+const DEADLINE = 180000       // 总等待上限（手机端读超时 110 秒 + 重试余量）
+
+// v2：手环只管「显示 + 发一句」，上下文 / 系统提示词 / key / 思考档都在手机端
+export default {
+  private: {
+    list: [],
+    input: '',
+    status: '启动中',
+    provider: '',
+    // 首屏先给 demo 兜底；本地缓存读到了就覆盖，手机端回 chips 再覆盖
+    chips: ['讲个笑话', '帮我写文案', '解释一下原理'],
+    chipsCfg: '',
+    chipsFromPhone: false,
+    chipsOpen: false,
+    kb: false,
+    draftOpen: false,
+    draftList: [],
+    draftTop: 0,
+    thinking: false,
+    thinkText: 'AI 正在思考…',
+    thinkH: 20,
+    scrollTop: 0,
+    metaText: '启动中…',
+    session: '',
+    ready: false,
+    online: false,
+    // 未完成的一条提问：{ rid, text, at, lastSend, sends, acked }
+    pend: {},
+    seq: 0,
+    seenCount: 0
+  },
+
+  onInit () {
+    const self = this
+    self.seen = {}
+    self.list = []
+    self.pend = {}
+    // 每次进页面 = 一条新会话：这是唯一的「开新对话」方式（退出快应用重进）。
+    // 断连重连、弱网重发都不换 session，所以上下文在整个进程里一直延续。
+    self.session = 's' + Date.now() + '-' + (Date.now() % 997)
+    // 先读本地缓存再首屏：手环重启不用等手机端，短语也在
+    self.loadChipsCache()
+    try { self.bind() } catch (e) { self.setStatus('无通信能力') }
+    setTimeout(function () {
+      if (self.status === '启动中') self.setStatus(self.online ? '已连接手机' : '等手机端')
+    }, 3000)
+  },
+
+  onDestroy () {
+    this.stopThinking()
+    this.stopKick()
+    if (this.helloTimer) clearTimeout(this.helloTimer)
+    if (this.probeTimer) clearTimeout(this.probeTimer)
+    if (this.hbTimer) clearInterval(this.hbTimer)
+    this.conn = null
+  },
+
+  // ---------- 快捷短语本地缓存（固化在手环，握手只比版本号） ----------
+  // @system.storage 的回调形态在不同固件上不完全一样：有的直接给字符串，有的包成 { data }
+  readStoreValue (d) {
+    if (typeof d === 'string') return d
+    if (d && typeof d.data === 'string') return d.data
+    return ''
+  },
+
+  // 先读缓存再首屏；模拟器/旧固件没有 storage 就吞掉异常，退化成 demo 三条
+  loadChipsCache () {
+    const self = this
+    try {
+      storage.get({
+        key: 'chips',
+        success: function (d) {
+          try {
+            const raw = self.readStoreValue(d)
+            if (!raw) return
+            // 手机端已经推过新短语了，就别拿旧缓存盖回去
+            if (self.chipsFromPhone) return
+            const arr = JSON.parse(raw)
+            if (arr instanceof Array) self.chips = arr
+          } catch (e) {}
+        },
+        fail: function () {}
+      })
+    } catch (e) {}
+    try {
+      storage.get({
+        key: 'chips_cfg',
+        success: function (d) {
+          try {
+            const raw = self.readStoreValue(d)
+            if (raw && !self.chipsCfg) self.chipsCfg = String(raw)
+          } catch (e) {}
+        },
+        fail: function () {}
+      })
+    } catch (e) {}
+  },
+
+  // 落盘 chips(JSON 字符串) + chips_cfg：失败只影响下次启动，不影响当前显示
+  saveChipsCache (chips, cfg) {
+    const json = JSON.stringify(chips instanceof Array ? chips : [])
+    const ver = cfg || ''
+    try {
+      storage.set({ key: 'chips', value: json, success: function () {}, fail: function () {} })
+    } catch (e) {}
+    try {
+      storage.set({ key: 'chips_cfg', value: ver, success: function () {}, fail: function () {} })
+    } catch (e) {}
+  },
+
+  // ---------- 键盘事件（官方输入法组件） ----------
+  onComplete (e) {
+    const c = (e && e.detail && e.detail.content) || (e && e.content) || ''
+    if (!c) return
+    this.input = (this.input + c).slice(0, 500)
+    this.syncDraft()
+  },
+  onDelete () {
+    if (this.input) this.input = this.input.substring(0, this.input.length - 1)
+    this.syncDraft()
+  },
+  onKeyDown (e) {
+    this.lastKey = (e && e.detail && e.detail.content) || ''
+  },
+
+  // ---------- 连接（断了自己长回来） ----------
+  bind () {
+    const self = this
+    if (self.conn) return
+    self.conn = interconnect.instance()
+    // 连接是系统自动建立的，我们只负责「开门就重新握手」，不创建也不销毁
+    self.conn.onopen = function () { self.onLinkUp() }
+    self.conn.onclose = function (d) {
+      self.onLinkDown('断开 ' + ((d && d.code) || ''))
+    }
+    self.conn.onerror = function (d) {
+      self.onLinkDown('错误 ' + ((d && d.code) || ''))
+    }
+    self.conn.onmessage = function (m) { self.onMessage(m) }
+    self.probe()
+    // 30 秒一次状态巡检：断连时 onclose 不一定来，主动问最靠谱
+    if (self.hbTimer) clearInterval(self.hbTimer)
+    self.hbTimer = setInterval(function () { self.probe() }, 30000)
+  },
+
+  onLinkUp () {
+    const self = this
+    self.probeDelay = 1000
+    self.online = true
+    self.ready = false
+    self.helloTries = 0
+    self.setStatus('已连接手机')
+    self.sayHello()
+    if (self.hasPend()) self.resumePending()
+  },
+
+  onLinkDown (why) {
+    const self = this
+    if (self.online) {
+      self.online = false
+      self.ready = false
+      self.setStatus(self.hasPend() ? '断连，等重连…' : '手机已断开')
+    }
+    self.scheduleProbe()
+  },
+
+  // 断连后按 1s → 2s → 4s → 8s 探测，最长 8 秒一次，永不放弃
+  scheduleProbe () {
+    const self = this
+    if (self.probeTimer) return
+    const d = self.probeDelay || 1000
+    self.probeTimer = setTimeout(function () {
+      self.probeTimer = null
+      self.probe()
+      self.probeDelay = Math.min((self.probeDelay || 1000) * 2, 8000)
+    }, d)
+  },
+
+  probe () {
+    const self = this
+    if (self.probing) return
+    if (!self.conn) { self.scheduleProbe(); return }
+    self.probing = true
+    try {
+      self.conn.getReadyState({
+        success: function (d) {
+          self.probing = false
+          if (d && d.status === 1) {
+            if (!self.online) self.onLinkUp()
+            else if (!self.ready) self.sayHello()
+          } else {
+            self.onLinkDown('状态 ' + ((d && d.status) || '?'))
+          }
+        },
+        fail: function () {
+          self.probing = false
+          self.onLinkDown('getReadyState 失败')
+        }
+      })
+    } catch (e) {
+      self.probing = false
+      self.onLinkDown('getReadyState 异常')
+    }
+  },
+
+  // 手环只问一句 hello；没回就每 4s 再问（推送是一帧，丢了不补）
+  sayHello () {
+    const self = this
+    if (!self.conn) return
+    self.helloTries = (self.helloTries || 0) + 1
+    // 带上手里的配置版本号：一致的话手机端只回「没变」，不再整包推送短语
+    self.post(hello(self.chipsCfg || ''))
+    if (self.helloTimer) clearTimeout(self.helloTimer)
+    if (!self.ready && self.helloTries < 25) {
+      self.helloTimer = setTimeout(function () {
+        if (!self.ready) self.sayHello()
+      }, 4000)
+    }
+  },
+
+  // 所有发送都走这里：带 success/fail 回调，失败立刻标记断连并开始重连
+  post (obj) {
+    const self = this
+    if (!this.conn) return false
+    let ok = true
+    try {
+      this.conn.send({
+        data: obj,
+        success: function () {},
+        fail: function (d, code) {
+          ok = false
+          self.onLinkDown('发送失败 ' + (code || (d && d.code) || ''))
+        }
+      })
+    } catch (e) {
+      ok = false
+      self.onLinkDown('发送异常')
+    }
+    return ok
+  },
+
+  // ---------- 消息 ----------
+  onMessage (m) {
+    const msg = normalize(m && m.data)
+    if (!msg) return
+
+    // 手机端探活：回一条 pong 就够
+    if (msg.type === 'phone_ping') { this.post(pong()); return }
+    if (msg.type === 'pong') return
+
+    const hi = readHello(msg)
+    if (hi) {
+      this.ready = hi.ready
+      this.provider = hi.provider || ''
+      // 只看 chips 这个 key 在不在：没带 = 版本一致，本地缓存不动；
+      // 带了（哪怕空数组）= 整份覆盖，空数组就是「手机端把短语清空了」
+      if (hi.hasChips) {
+        this.chips = hi.chips
+        this.chipsCfg = hi.cfg || ''
+        this.chipsFromPhone = true
+        this.saveChipsCache(hi.chips, this.chipsCfg)
+      } else if (hi.cfg) {
+        // 版本一致：只记一下（手机端可能换了构建号）
+        this.chipsCfg = hi.cfg
+      }
+      if (this.helloTimer) clearTimeout(this.helloTimer)
+      this.online = true
+      this.setStatus(hi.ready ? '已连接手机' : '手机端没配供应商')
+      if (this.hasPend()) this.resumePending()
+      return
+    }
+
+    const ack = readAck(msg)
+    if (ack) {
+      if (this.hasPend() && ack.rid && ack.rid === this.pend.rid) {
+        this.pend.acked = true
+        this.setStatus('手机端已收到，等回答')
+      }
+      return
+    }
+
+    const r = readRes(msg)
+    if (r) {
+      // 只认当前会话的回答：重进之后是新会话，旧会话晚到的答案不该冒出来
+      if (r.rid && r.rid.indexOf(this.session + '-') !== 0) return
+      // 同一条 rid 只显示一次：手机端补发 / 重连重放都靠这个兜住
+      if (r.rid && this.seen[r.rid]) return
+      if (r.rid) {
+        this.seen[r.rid] = 1
+        this.seenCount = (this.seenCount || 0) + 1
+        if (this.seenCount > 40) { this.seen = {}; this.seenCount = 0 }
+      }
+      const mine = this.hasPend() && (!r.rid || r.rid === this.pend.rid)
+      if (mine) {
+        this.pend = {}
+        this.stopKick()
+        this.stopThinking()
+      }
+      if (r.ok) {
+        this.pushMsg('ai', r.text)
+        this.setStatus('完成')
+      } else {
+        this.setStatus('失败 ' + (r.code ? r.code + ' ' : '') + (r.msg || ''))
+      }
+    }
+  },
+
+  // ---------- 交互 ----------
+  // 输入框是开关键：没键盘→弹出，有键盘→收起
+  openKb () {
+    if (this.kb) { this.kb = false; return }
+    this.kb = true
+    this.chipsOpen = false
+  },
+  closeKb () { this.kb = false },
+  useChip (w) {
+    // 短语是「接着写」：拼到当前输入后面，不是覆盖
+    const add = String(w || '')
+    this.input = ((this.input || '') + add).slice(0, 500)
+    this.chipsOpen = false
+    this.kb = true
+    this.syncDraft()
+  },
+  toggleChips () {
+    this.chipsOpen = !this.chipsOpen
+    if (this.chipsOpen) this.kb = false
+  },
+
+  // 只清屏幕；上下文还在（清屏不换会话，断连重连也不换）
+  clearAll () {
+    this.list = []
+    this.scrollTop = 0
+    this.setStatus('已清屏')
+  },
+
+  hasPend () {
+    return !!(this.pend && this.pend.rid)
+  },
+
+  send () {
+    const self = this
+    const text = (this.input || '').trim()
+    if (!text) return
+    if (self.hasPend()) { self.setStatus('上一条还在等回包'); return }
+    if (!self.session) self.session = 's' + Date.now()
+
+    const rid = self.session + '-' + (++self.seq) + '-' + (Date.now() % 100000)
+    self.pend = { rid: rid, text: text, at: Date.now(), lastSend: Date.now(), sends: 1, acked: false }
+
+    // 先把草稿区收干净，再 pushMsg（pushMsg 会把新消息顶到可见处）
+    self.input = ''
+    self.draftList = []
+    self.draftOpen = false
+    self.draftTop = 0
+    self.pushMsg('user', text)
+    self.kb = false
+    self.startThinking()
+    self.deliver()
+    self.kick()
+  },
+
+  // 把当前 pending 这条（同一 rid）再发一次：手机端幂等，重发不会重复请求
+  deliver () {
+    const self = this
+    if (!self.hasPend()) return
+    self.pend.lastSend = Date.now()
+    const ok = self.post(chatReq(self.session, self.pend.text, self.pend.rid))
+    if (!ok) {
+      self.setStatus('断连，等重连…')
+      self.probe()
+    } else if (!self.pend.acked) {
+      self.setStatus('正在发送…')
+    }
+  },
+
+  kick () {
+    const self = this
+    if (self.kickTimer) clearInterval(self.kickTimer)
+    self.kickTimer = setInterval(function () { self.tickPending() }, 2000)
+  },
+
+  stopKick () {
+    if (this.kickTimer) {
+      clearInterval(this.kickTimer)
+      this.kickTimer = null
+    }
+  },
+
+  tickPending () {
+    const self = this
+    if (!self.hasPend()) { self.stopKick(); return }
+    const now = Date.now()
+    const p = self.pend
+    if (now - p.at > DEADLINE) { self.giveUp(); return }
+    // 已经确认收到、但回答迟迟不来（手机端崩了 / 答案帧丢了）：隔 20 秒再问一次，
+    // 手机端对同一个 rid 是幂等的（有答案就重放，还在跑就再 ack 一次）
+    const wait = p.acked ? 20000 : (p.sends <= FAST_RESEND ? ACK_WAIT : SLOW_RESEND)
+    if (now - p.lastSend < wait) return
+    p.sends = (p.sends || 1) + 1
+    if (!self.online) self.probe()
+    self.deliver()
+    if (!p.acked && p.sends > FAST_RESEND) self.setStatus('弱网重试 ' + (p.sends - 1) + ' 次')
+  },
+
+  // 链路回来了：把没结果的提问带同一个 rid 再发一次
+  resumePending () {
+    const self = this
+    if (!self.hasPend()) return
+    // 刚发过就别重复发（onopen 和 hello_ack 可能前后脚到）
+    if (Date.now() - (self.pend.lastSend || 0) < 3000) return
+    self.pend.acked = false
+    self.startThinking()
+    self.deliver()
+    self.kick()
+  },
+
+  giveUp () {
+    this.stopKick()
+    this.stopThinking()
+    this.pend = {}
+    this.setStatus('超时 请重发')
+  },
+
+  // 等回包时的提示：小点在动，用户就知道没卡
+  // 这里不碰 scrollTop：发送时 pushMsg 已经滚过，重连重发不该再动用户的阅读位置
+  startThinking () {
+    const self = this
+    this.thinking = true
+    this.thinkText = 'AI 正在思考…'
+    if (this.thinkTimer) clearInterval(this.thinkTimer)
+    const dots = ['…', '·', '··', '···']
+    let n = 0
+    this.thinkTimer = setInterval(function () {
+      self.thinkText = 'AI 正在思考' + dots[n % 4]
+      n++
+    }, 600)
+  },
+
+  stopThinking () {
+    if (this.thinkTimer) {
+      clearInterval(this.thinkTimer)
+      this.thinkTimer = null
+    }
+    this.thinking = false
+  },
+
+  // 折行 + 分块：草稿和正式消息共用一套块结构（实现在 proto.js draftBlocks，可单测）
+  blocksOf (line) {
+    return draftBlocks(line, { lineW: LINE_W, lineH: LINE_H, pad: BLOCK_PAD, maxLines: BLOCK_LINES })
+  },
+
+  // 正在输入的内容变了：只重排草稿区，只滚草稿区自己。
+  // 以前这里每敲一个字就把 #list 的 scroll-top 打到 99999：整个会话跟着往上弹，正在打的字掉到键盘下面。
+  syncDraft () {
+    const t = (this.input || '').replace(/\s+$/, '')
+    if (!t) {
+      this.draftOpen = false
+      this.draftList = []
+      this.draftTop = 0
+      return
+    }
+    this.draftList = this.blocksOf('用户: ' + t)
+    this.draftOpen = true
+    this.toDraftBottom()
+  },
+
+  // 草稿区可能比 3 行视口长（一次粘一大段 / 长句），滚到底才能看见最后几个字
+  toDraftBottom () {
+    const self = this
+    const tick = function () { self.draftTop = self.draftTop === 99999 ? 99998 : 99999 }
+    tick()
+    setTimeout(tick, 200)
+  },
+
+  pushMsg (role, text) {
+    const cls = role === 'user' ? 'me' : 'ai'
+    // 一条消息拆成若干个「短定高块」（见 blocksOf）：单节点写几百行时 Vela 只画到节点高度附近，
+    // 超出的部分既看不到也滚不到 —— 真机表现就是长回复到 800 字左右后面整段消失、顶栏还写着「完成」。
+    const nodes = this.blocksOf((role === 'user' ? '用户: ' : 'AI: ') + text)
+    for (let i = 0; i < nodes.length; i++) nodes[i].cls = cls
+    let arr = this.list.concat(nodes)
+    // 完整内容优先，只兜住极端情况：最多 600 块 / 总高 60000px
+    let total = 0
+    for (let i = 0; i < arr.length; i++) total += arr[i].h
+    let cut = 0
+    while (cut < arr.length - 1 && (arr.length - cut > 600 || total > 60000)) {
+      total -= arr[cut].h
+      cut++
+    }
+    if (cut > 0) arr = arr.slice(cut)
+    this.list = arr
+    this.toBottom()
+  },
+
+  toBottom () {
+    const self = this
+    // scroll-top 绑定要“值真的变了”才会触发滚动，所以两个大值来回切
+    const tick = function () { self.scrollTop = self.scrollTop === 99999 ? 99998 : 99999 }
+    tick()
+    setTimeout(tick, 200)
+  },
+
+  setStatus (s) { this.status = s; this.meta() },
+  meta () { this.metaText = (this.provider || '未配置') + ' · ' + this.status }
+}
+</script>
+
+<style>
+.kbpad {
+  width: 212px;
+  /* 键盘占位：实测 IME 高 310 设计px（281 设备px）+ 8 设计px 余量 = 318。
+     输入行底边 = 541 − 318 = 223 设计px = 202 设备px，比 IME 顶边（209）高 7 设备px。
+     写 302 不是留余量而是少占 8px：输入行会往键盘里沉 7.5 设备px（原来是 0 余量，310 正好贴边）。 */
+  height: 318px;
+}
+.chatwrap {
+  width: 212px;
+  height: 100%;
+  flex-direction: column;
+  background-color: #ffffff;
+}
+.head {
+  width: 212px;
+  height: 34px;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 20px;
+  padding-right: 20px;
+  padding-top: 10px;
+}
+.title {
+  font-size: 16px;
+  color: #111111;
+  font-weight: bold;
+}
+.tag {
+  font-size: 11px;
+  color: #9fb4d6;
+  margin-left: 3px;
+}
+.meta {
+  flex: 1;
+  font-size: 10px;
+  color: #7d8ea8;
+  text-align: right;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.list {
+  width: 212px;
+  flex: 1;
+  flex-direction: column;
+  /* 胶囊屏两侧是弧边，留 14 免得首尾字被切 */
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 8px;
+  padding-bottom: 6px;
+}
+/* 草稿区：独立一块，夹在 #list 和 .bar 之间。
+   最多 3 行（3×20 + 4 折行余量 = 64），超了只在这个框里滚，不跟消息列表抢高度，
+   也别写 flex:1 —— 那是 #list 的份。 */
+.draftbox {
+  width: 212px;
+  max-height: 64px;
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-bottom: 2px;
+  flex-direction: column;
+}
+.empty {
+  font-size: 15px;
+  color: #b9c3d4;
+  margin-top: 96px;
+  padding-left: 4px;
+}
+/* 一条消息 = 一个 text 节点，高度由 JS 按折行数算好后写进 style。
+   高度按 行数×20 给，并且多留一行余量：高度不够会把下面的消息盖住（老 bug）。 */
+.think {
+  color: #8a97a8;
+}
+.msg {
+  width: 184px;
+  font-size: 15px;
+  line-height: 20px;
+  color: #23324d;
+}
+.me {
+  color: #1f5fd0;
+}
+.ai {
+  color: #23324d;
+}
+/* 快捷短语整屏页：44 头 + 476 列表 = 520 */
+.chipfull {
+  width: 212px;
+  height: 100%;
+  flex-direction: column;
+  background-color: #ffffff;
+}
+.ch-head {
+  width: 212px;
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.ch-title {
+  flex: 1;
+  font-size: 16px;
+  color: #111111;
+  font-weight: bold;
+}
+.ch-close {
+  font-size: 14px;
+  color: #1f5fd0;
+}
+.ch-list {
+  width: 212px;
+  flex: 1;
+  flex-direction: column;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+.ch-item {
+  width: 184px;
+  height: 64px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-color: #f4f8ff;
+  border-radius: 14px;
+  margin-top: 8px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.ch-item-t {
+  font-size: 17px;
+  color: #1f5fd0;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.ch-empty {
+  font-size: 15px;
+  color: #b9c3d4;
+  margin-top: 180px;
+  text-align: center;
+}
+.bar {
+  width: 212px;
+  height: 40px;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+.input {
+  width: 132px;
+  height: 32px;
+  border-radius: 10px;
+  background-color: #f4f8ff;
+  justify-content: center;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.input-t {
+  font-size: 12px;
+  color: #23324d;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.input-ph {
+  font-size: 15px;
+  color: #b9c3d4;
+}
+.send {
+  width: 44px;
+  height: 32px;
+  margin-left: 6px;
+  border-radius: 10px;
+  background-color: #3d7eff;
+  justify-content: center;
+  align-items: center;
+}
+.send-t {
+  font-size: 15px;
+  color: #ffffff;
+}
+.tools {
+  width: 212px;
+  height: 50px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-bottom: 8px;
+}
+/* 两格：短语 / 清屏（88×2 + 8 间距 = 184，点击区域够大） */
+.tbtn {
+  width: 88px;
+  height: 38px;
+  margin-left: 4px;
+  margin-right: 4px;
+  border-radius: 12px;
+  background-color: #eaf2ff;
+  align-items: center;
+  justify-content: center;
+}
+.tbtn2 {
+  background-color: #f2f4f7;
+}
+.tbtn-t {
+  font-size: 15px;
+  color: #1f5fd0;
+}
+.tbtn-t2 {
+  color: #5b7ba6;
+}
+</style>

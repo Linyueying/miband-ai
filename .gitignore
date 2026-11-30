@@ -1,0 +1,41 @@
+# 构建产物
+watch/dist/
+watch/build/
+watch/node_modules/
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/android/.gradle/
+app/android/build/
+app/android/app/build/
+app/android/app/libs/
+.publish/
+.work/
+
+# 签名与口令（绝不提交）
+*.keystore
+*.jks
+*.pem
+*.p12
+app/android/bandai-keystore.properties
+
+# 本地环境
+env.local.sh
+*.log
+*.tmp
+.DS_Store
+
+# 原厂素材（本仓库不含，自行从自己的安装包提取）
+rpk-orig/
+samples/
+*.apk
+*.rpk
+
+# 测试依赖（run.sh 会自动从 Maven 下载）
+app/test/jvm/lib/*.jar
+
+# 本地构建辅助
+app/android/local.properties
+prism_ui
+.temp_watch/
