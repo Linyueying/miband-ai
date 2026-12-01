@@ -1,7 +1,49 @@
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:flutter/material.dart';
 
-/// prism 风格预设：三套设计语言，编译期用 --dart-define=UI_STYLE 选一套。
+/// 配色风格：tinted 是带主色倾向的画布，vivid 更饱和，soft 更柔和。
+///
+/// 本地枚举。
+enum ColorStyle { tinted, vivid, soft }
+
+/// 玻璃画质：standard 是普通玻璃，ultra 是更强的液态玻璃。
+///
+/// 本地枚举。
+enum LiquidGlassQuality { standard, ultra }
+
+/// 用种子色生成一套 Material 配色。
+///
+/// 直接用框架的
+/// [ColorScheme.fromSeed]，再按风格调一下种子色的饱和度：
+/// vivid 拉满饱和，soft 降到约一半，tinted 原样。
+ColorScheme seededColorScheme({
+  required Color seedColor,
+  required Brightness brightness,
+  required ColorStyle style,
+}) {
+  final seed = switch (style) {
+    ColorStyle.vivid => HSLColor.fromColor(seedColor)
+        .withSaturation(1.0)
+        .toColor(),
+    ColorStyle.soft => HSLColor.fromColor(seedColor)
+        .withSaturation(
+          (HSLColor.fromColor(seedColor).saturation * 0.55).clamp(0.0, 1.0),
+        )
+        .toColor(),
+    ColorStyle.tinted => seedColor,
+  };
+  return ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+}
+
+/// 框架 [ColorScheme] 里没有成功色；日志状态码 chip 要用，在这里补两个。
+extension AppColorScheme on ColorScheme {
+  /// 成功状态的容器底色（浅绿）。
+  Color get successContainer => const Color(0xFFDDF2E3);
+
+  /// 成功状态容器里的文字色（深绿）。
+  Color get onSuccessContainer => const Color(0xFF1E6B34);
+}
+
+/// 风格预设：三套设计语言，编译期用 --dart-define=UI_STYLE 选一套。
 ///
 /// 这里只管「风格」——颜色构成、圆角、玻璃、外壳。业务逻辑、文案、SharedPreferences
 /// key、MethodChannel 一行不动；三套共用同一批页面，切换只改一个 dart-define。
@@ -37,7 +79,7 @@ enum HeroFillStyle { tinted, gradient, ring }
 
 /// glass 用的显式白蓝色板。
 ///
-/// prism 的 [ColorStyle.tinted] 会把种子的色相混进 surface（surface 的 chroma
+/// [ColorStyle.tinted] 会把种子的色相混进 surface（surface 的 chroma
 /// 取种子色度的一部分），#4C8DF6 的 HCT 色相仍偏蓝紫，画布就会带出一层淡紫。
 /// 所以 glass 不靠 tinted 算画布：这里把画布 / 卡片 / 描边 / 强调 / 文字 / chip
 /// 全部写死成「白 + 淡蓝」，再由 [UiStylePreset.schemeOf] 覆盖到 ColorScheme 上，
@@ -123,10 +165,10 @@ class UiStylePreset {
   /// 主题种子色。
   final Color seed;
 
-  /// prism 的配色风格：tinted 是带主色倾向的画布，vivid 更饱和。
+  /// 配色风格：tinted 是带主色倾向的画布，vivid 更饱和。
   final ColorStyle colorStyle;
 
-  /// 玻璃画质；prism 的 dock 与标题栏按钮都吃这个开关。
+  /// 玻璃画质；dock 与标题栏的玻璃效果都吃这个开关。
   final LiquidGlassQuality liquidGlass;
 
   /// 画布上叠的主色比例（0.06 = 6%）。
@@ -167,12 +209,12 @@ class UiStylePreset {
   String get name => style.name;
 
   /// 画布基准色：glass 直接用写死的 #F6FAFF —— 不走 tinted 算出来的 surface，
-  /// 紫就不会从主题里漏出来。A/B 仍是 prism 的 page 层再叠 [canvasPrimary] 主色。
+  /// 紫就不会从主题里漏出来。A/B 仍是 surfaceContainer 再叠 [canvasPrimary] 主色。
   Color canvasOf(ColorScheme scheme) =>
       palette?.canvas ??
       Color.alphaBlend(
         scheme.primary.withValues(alpha: canvasPrimary),
-        SurfaceLevel.page.colorOf(scheme),
+        scheme.surfaceContainer,
       );
 
   /// 画布顶部渐变，画在内容底下：
@@ -216,10 +258,9 @@ class UiStylePreset {
 
   /// 标题栏玻璃底：常驻预设给「画布 + 8% 主色」，其余跟画布同色（避免两层不一致）。
   ///
-  /// 注意不能直接把 8% 透明的颜色丢给 scaffold：prism 的 FloatingHeader
-  /// 用 backgroundColor.withValues(alpha: 0.9) 画这层 scrim（sheet_header.dart:91），
-  /// 是「替换」alpha 而不是相乘 —— 传 8% 主色会画成 90% 主色的蓝条。
-  /// 所以这里先把 8% 预混进不透明底色，scrim 再叠 0.9 才是想要的淡玻璃。
+  /// 注意不能直接把 8% 透明的颜色丢给标题栏：玻璃底是用 BackdropFilter
+  /// 在半透明底上做模糊，透明色会直接透出底下的内容，颜色会偏淡。
+  /// 所以这里先把 8% 预混进不透明底色，再在渲染时按玻璃强度降一点不透明度。
   Color barOf(ColorScheme scheme) {
     final canvas = canvasOf(scheme);
     return persistentBar
@@ -246,7 +287,7 @@ class UiStylePreset {
         : (scheme.surfaceContainerHighest, scheme.onSurfaceVariant);
   }
 
-  /// 把写死的白蓝色板覆盖到 prism 的 ColorScheme 上（只覆盖亮色主题）。
+  /// 把写死的白蓝色板覆盖到种子配色上（只覆盖亮色主题）。
   ///
   /// [ColorStyle.tinted] 的 surface 是「种子色相 + 低色度」算出来的：#4C8DF6 的
   /// HCT 色相仍偏蓝紫，画布会带一层淡紫。这里把 surface / 文字 / 强调 / chip

@@ -1,5 +1,4 @@
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:flutter/material.dart';
 
 import 'bridge.dart';
 import 'editors.dart';
@@ -14,7 +13,7 @@ class SettingsPage extends StatelessWidget {
     return ValueListenableBuilder<AppState?>(
       valueListenable: Bridge.state,
       builder: (context, state, _) {
-        return PrismPage(
+        return AppPage(
           title: '设置',
           // glass 预设把构建号挂在标题旁；其余预设置为 null，不画。
           titleBadge: state?.build,
@@ -226,7 +225,7 @@ class SettingsPage extends StatelessWidget {
     );
   }
 
-  /// 用量：4 行 label/value 改成 2×2 的数值块，像 prism 的统计卡。
+  /// 用量：4 行 label/value 改成 2×2 的数值块，像原来的统计卡。
   Widget _usage(BuildContext context, AppState? state) {
     final s = state;
     return Section(

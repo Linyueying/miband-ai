@@ -1,9 +1,6 @@
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/icons/icons.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:flutter/material.dart';
 
 import 'bridge.dart';
-import 'glyphs.dart';
 import 'kit.dart';
 import 'settings_page.dart';
 import 'style.dart';
@@ -17,7 +14,7 @@ class HomePage extends StatelessWidget {
       valueListenable: Bridge.state,
       builder: (context, state, _) {
         final preset = uiStylePreset;
-        return PrismPage(
+        return AppPage(
           title: 'BandAI',
           // glass 预设把构建号挂在标题旁；其余预设置为 null，不画。
           titleBadge: state?.build,
@@ -53,8 +50,8 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  /// 右上角的玻璃圆钮：prism 的 IconButton（AppShape.full + 主色 tint）。
-  /// 图标用跟 dock 同一颗调节滑杆（lib/glyphs.dart），读到的是「设置」。
+  /// 右上角的玻璃圆钮：圆形背景 + 主色 tint。
+  /// 图标用调节滑杆（Icons.tune），读到的是「设置」。
   Widget _settingsButton(BuildContext context) {
     final scheme = context.colorScheme;
     return Padding(
@@ -62,10 +59,10 @@ class HomePage extends StatelessWidget {
       child: IconButton(
         tooltip: '设置',
         onPressed: () => _openSettings(context),
-        icon: const GlyphIcon(AppGlyphs.settings),
-        style: ButtonStyle.from(
+        icon: const Icon(Icons.tune),
+        style: IconButton.styleFrom(
           foregroundColor: scheme.primary,
-          backgroundColor: context.raisedSurfaceLevel.colorOf(scheme),
+          backgroundColor: scheme.surfaceContainerHigh,
         ),
       ),
     );
@@ -220,12 +217,11 @@ class HomePage extends StatelessWidget {
 
   Future<void> _confirmClearChat(BuildContext context) async {
     final scheme = context.colorScheme;
-    final ok = await showFloatingDialog<bool>(
+    final ok = await showDialog<bool>(
       context: context,
-      child: AlertDialog(
-        title: '清空最近对话',
-        destructive: true,
-        child: Padding(
+      builder: (_) => AlertDialog(
+        title: const Text('清空最近对话'),
+        content: Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
           child: Text(
             '只删手机端这份记录（最多 30 条），手环和上下文不受影响。',
@@ -241,6 +237,7 @@ class HomePage extends StatelessWidget {
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(foregroundColor: scheme.error),
             child: const Text('清空'),
           ),
         ],
@@ -279,9 +276,11 @@ class _ChatCardState extends State<_ChatCard> {
     final c = widget.entry;
     final (chipColor, chipForeground) = uiStylePreset.chipColorsOf(scheme);
     return Card(
-      radius: 20,
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: uiStylePreset.palette?.cardFill,
       shape: cardShapeOf(20),
-      padding: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -360,8 +359,8 @@ class _ChatCardState extends State<_ChatCard> {
                           const SizedBox(width: 2),
                           Transform.rotate(
                             angle: _open ? 3.1415926 : 0,
-                            child: GlyphIcon(
-                              Glyphs.chevronDown,
+                            child: Icon(
+                              Icons.keyboard_arrow_down,
                               size: 12,
                               color: scheme.primary,
                             ),
@@ -458,7 +457,7 @@ class _StatusCard extends StatelessWidget {
     Bridge.call(on ? 'stopListen' : 'startListen');
   }
 
-  /// Hero 卡的圆角：三套都 28（= prism 的 xxl），比内容卡的 24/26/28 再圆一档。
+  /// Hero 卡的圆角：三套都 28，比内容卡的 24/26/28 再圆一档。
   static const _heroRadius = 28.0;
 
   /// 三种 Hero 填充：
@@ -482,8 +481,8 @@ class _StatusCard extends StatelessWidget {
             scheme.primary.withValues(alpha: 0.02),
           ],
         ),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: AppRadius.all(_heroRadius),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(_heroRadius),
           side: BorderSide(
             color: scheme.primary.withValues(alpha: 0.08),
             width: 2,
@@ -503,8 +502,8 @@ class _StatusCard extends StatelessWidget {
     final side = BorderSide(
       color: fixed?.heroStroke ?? scheme.primary.withValues(alpha: 0.30),
     );
-    final shape = RoundedSuperellipseBorder(
-      borderRadius: AppRadius.all(_heroRadius),
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(_heroRadius),
       side: side,
     );
     if (fixed == null) {
@@ -546,10 +545,15 @@ class _StatusCard extends StatelessWidget {
               ? '在小米运动健康里确认手环已连接，或点下面按钮重试'
               : '先装「小米运动健康」并连上手环，再回到这里');
 
-    // Hero 卡：prism 的 xxl 圆角 + 预设的填充（tinted / 渐变 / 内描边）。
+    // Hero 卡：28 圆角 + 预设的填充；描边由 _heroDecoration 自己画，
+    // Card 这里只给形状和裁剪，不再叠一层描边。
     return Card(
-      radius: _heroRadius,
-      padding: EdgeInsets.zero,
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_heroRadius),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: DecoratedBox(
         decoration: _heroDecoration(scheme),
         child: Padding(
@@ -613,9 +617,8 @@ class _StatusCard extends StatelessWidget {
 
 /// 主按钮：实心 primary，44 高。
 ///
-/// B（vivid）按下去换 tonal 底：prism 的 FilledButton 让自己的 style 优先于默认色
-/// （common_button.dart 的 _resolve 顺序是 style → themeStyle → defaults），
-/// 所以这里只覆写 backgroundColor / foregroundColor 的 pressed 态。
+/// B（vivid）按下去换 tonal 底：这里直接用 WidgetStateProperty 按按下态
+/// 分别给底色和前景色。
 /// 不按 connected 禁用：连接状态靠反射读宿主，读到 false 也不该堵死用户。
 Widget _primaryButton(
   BuildContext context,
@@ -645,7 +648,7 @@ Widget _primaryButton(
   );
 }
 
-/// 次按钮：A 纯文字 / B 主色 12% 底的 tonal / C 玻璃（TonalButtonTheme 的 glass 层）。
+/// 次按钮：A 纯文字 / B 主色 12% 底的 tonal / C 玻璃（半透明白底 + 描边）。
 Widget _secondaryButton(BuildContext context) {
   final scheme = context.colorScheme;
   const label = '重推配置';
@@ -655,31 +658,34 @@ Widget _secondaryButton(BuildContext context) {
       onPressed: onPressed,
       child: const Text(label),
     ),
-    SecondaryActionStyle.tonal => TonalButtonTheme(
-      grouped: true,
-      size: TonalButtonSize.bar,
-      child: FilledButton(
-        onPressed: onPressed,
-        style: ButtonStyle(
-          backgroundColor: WidgetStatePropertyAll(
-            scheme.primary.withValues(alpha: 0.12),
-          ),
-          foregroundColor: WidgetStatePropertyAll(scheme.primary),
+    SecondaryActionStyle.tonal => FilledButton(
+      onPressed: onPressed,
+      style: ButtonStyle(
+        backgroundColor: WidgetStatePropertyAll(
+          scheme.primary.withValues(alpha: 0.12),
         ),
-        child: const Text(label),
+        foregroundColor: WidgetStatePropertyAll(scheme.primary),
       ),
+      child: const Text(label),
     ),
-    SecondaryActionStyle.glass => TonalButtonTheme(
-      glass: true,
-      size: TonalButtonSize.bar,
-      child: FilledButton(onPressed: onPressed, child: const Text(label)),
+    SecondaryActionStyle.glass => FilledButton(
+      onPressed: onPressed,
+      style: ButtonStyle(
+        backgroundColor: const WidgetStatePropertyAll(Color(0xCCFFFFFF)),
+        foregroundColor: WidgetStatePropertyAll(scheme.primary),
+        side: WidgetStatePropertyAll(
+          BorderSide(color: scheme.outlineVariant),
+        ),
+      ),
+      child: const Text(label),
     ),
   };
 }
 
 void _openSettings(BuildContext context) {
-  // prism 自带的卡片式转场（含侧滑返回），不再手写 PageRouteBuilder。
+  // 原来是卡片式转场（含侧滑返回）；现在用框架的标准转场，
+  // Android 返回键照常工作，侧滑返回的手势没有了。
   Navigator.of(context).push(
-    CardPageRoute<void>(builder: (_) => const SettingsPage()),
+    MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
   );
 }

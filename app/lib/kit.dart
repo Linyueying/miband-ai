@@ -1,17 +1,213 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/icons/icons.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:flutter/material.dart';
 
 import 'bridge.dart';
 import 'shell.dart';
 import 'style.dart';
 
-/// 页面画布：prism 的 page 层（surfaceContainer）再叠预设的主色比例。
+/// 顺手取当前主题的配色。
+/// 现在改成本地扩展，用法不变。
+extension AppBuildContext on BuildContext {
+  ColorScheme get colorScheme => Theme.of(context).colorScheme;
+}
+
+/// 文字的字号与字重：按 iOS 风格的字阶本地定义（数值是近似值）。
+class AppTextStyle {
+  const AppTextStyle._(this.size, this.weight);
+
+  final double size;
+  final FontWeight weight;
+
+  /// 大标题 24/w700。
+  static const pageTitle = AppTextStyle._(24, FontWeight.w700);
+
+  /// 内联小标题 17/w600。
+  static const headline = AppTextStyle._(17, FontWeight.w600);
+
+  /// 数值块的数字。
+  static const title2 = AppTextStyle._(22, FontWeight.w600);
+
+  /// Hero 卡标题。
+  static const title3 = AppTextStyle._(20, FontWeight.w600);
+
+  /// 正文。
+  static const body = AppTextStyle._(17, FontWeight.w400);
+
+  /// 次级正文。
+  static const subheadline = AppTextStyle._(15, FontWeight.w400);
+
+  /// 脚注。
+  static const footnote = AppTextStyle._(13, FontWeight.w400);
+
+  /// 小字。
+  static const caption1 = AppTextStyle._(12, FontWeight.w400);
+
+  /// 更小的字。
+  static const caption2 = AppTextStyle._(11, FontWeight.w400);
+
+  /// 取当前主题下的文字样式；emphasized 时加粗到 w600。
+  TextStyle of(BuildContext context, {bool emphasized = false}) {
+    final scheme = Theme.of(context).colorScheme;
+    return TextStyle(
+      fontSize: size,
+      fontWeight: emphasized ? FontWeight.w600 : weight,
+      color: scheme.onSurface,
+    );
+  }
+}
+
+/// 形状。用框架的形状本地定义。
+abstract final class AppShape {
+  /// 全圆角。
+  static OutlinedBorder all(double radius) =>
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+
+  /// 胶囊形。
+  static const OutlinedBorder full = StadiumBorder();
+
+  /// 直角。
+  static const OutlinedBorder none = RoundedRectangleBorder();
+}
+
+/// 圆角。直接用框架的圆角。
+abstract final class AppRadius {
+  static BorderRadius all(double radius) => BorderRadius.circular(radius);
+}
+
+/// 小胶囊 chip（模型名、思考档、分组计数、状态码）。
 ///
-/// prism 的「colored canvas」在 ColorStyle.tinted 下本来就有；再叠这一层是
-/// 为了让 ColorStyle.soft 的主题（例如评审截图用的那套）也带主色倾向，
+/// 本地实现：底色 + 胶囊形 + 小字。
+class TonalChip extends StatelessWidget {
+  const TonalChip({
+    super.key,
+    required this.label,
+    required this.color,
+    required this.foregroundColor,
+  });
+
+  final String label;
+  final Color color;
+  final Color foregroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: ShapeDecoration(color: color, shape: const StadiumBorder()),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppTextStyle.caption1.of(context).copyWith(
+          color: foregroundColor,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+/// 一行：标题（可带副标题）+ 右侧值。
+///
+/// 本地实现。
+class ListRow extends StatelessWidget {
+  const ListRow({
+    super.key,
+    this.minHeight = 56,
+    this.leading,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16),
+  });
+
+  final double minHeight;
+  final Widget? leading;
+  final Widget title;
+  final Widget? subtitle;
+  final Widget? trailing;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: BoxConstraints(minHeight: minHeight),
+      padding: padding,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          ?leading,
+          if (leading != null) const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                title,
+                if (subtitle != null) ...[
+                  const SizedBox(height: 2),
+                  subtitle!,
+                ],
+              ],
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
+/// 可按压的行：透明底 + 涟漪反馈。
+///
+/// 用 Material + InkWell 实现。
+/// [ringStandsOff] 是原来的参数，框架实现里不需要，留着只是为了让调用处不用改。
+class PressSurface extends StatelessWidget {
+  const PressSurface({
+    super.key,
+    required this.fill,
+    required this.shape,
+    this.ringStandsOff = true,
+    required this.onPressed,
+    required this.child,
+  });
+
+  final Color fill;
+  final OutlinedBorder shape;
+  final bool ringStandsOff;
+  final VoidCallback? onPressed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: fill,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        customBorder: shape,
+        onTap: onPressed,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// 顶部标题栏的占位。标题栏现在是固定布局的一部分（见 AppPage），
+/// 内容不再需要额外让位；保留这个壳，调用处不用改。
+class AppBarClearance extends StatelessWidget {
+  const AppBarClearance({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// 页面画布：主题的 surfaceContainer 再叠预设的主色比例。
+///
+/// 再叠这一层是为了让 soft 风格的主题（例如评审截图用的那套）也带主色倾向，
 /// 不至于退回灰白。标题栏的玻璃底用同一个颜色，避免两层不一致。
 /// 比例随预设走：restrained 6%、vivid 8%（再叠顶部渐变）；
 /// glass 不走比例，直接返回 palette 里写死的 #F6FAFF。
@@ -30,9 +226,9 @@ OutlinedBorder cardShapeOf(double radius) {
   return side == null ? shape : shape.copyWith(side: side);
 }
 
-/// 页面骨架：prism 的浮起标题栏 + 可滚动内容。
-class PrismPage extends StatefulWidget {
-  const PrismPage({
+/// 页面骨架：浮起标题栏 + 可滚动内容。
+class AppPage extends StatefulWidget {
+  const AppPage({
     super.key,
     required this.title,
     required this.body,
@@ -50,11 +246,11 @@ class PrismPage extends StatefulWidget {
   final String? titleBadge;
 
   @override
-  State<PrismPage> createState() => _PrismPageState();
+  State<AppPage> createState() => _AppPageState();
 }
 
-class _PrismPageState extends State<PrismPage> {
-  /// 内容滚了多远，直接喂给 [ScaffoldBar] 的 listenable：
+class _AppPageState extends State<AppPage> {
+  /// 内容滚了多远，直接喂给标题栏的 ValueListenableBuilder：
   /// 标题栏只重建自己，不重建页面。
   final _offset = ValueNotifier<double>(0);
   final _loading = ValueNotifier<bool>(false);
@@ -75,7 +271,7 @@ class _PrismPageState extends State<PrismPage> {
   }
 
   /// 大标题（pageTitle 24/w700）按滚动位移插值到内联小标题（headline 17/w600）。
-  /// 收起态底下那层玻璃是 prism 的 FloatingHeader（ScaffoldBar 自带），这里不画。
+  /// 收起态底下那层玻璃由标题栏的半透明底色近似，这里不画。
   Widget _titleOf(BuildContext context) {
     final t = (_offset.value / _collapseAt).clamp(0.0, 1.0);
     final style = TextStyle.lerp(
@@ -127,29 +323,84 @@ class _PrismPageState extends State<PrismPage> {
     if (fade != null) {
       body = Stack(fit: StackFit.expand, children: [fade, body]);
     }
-    return PrismScaffold(
+    return Scaffold(
       backgroundColor: canvas,
-      foot: dock?.foot,
-      footInset: dock?.inset ?? 0,
-      bar: ScaffoldBar(
-        isCompact: false,
-        listenable: _offset,
-        loading: _loading,
-        // 常驻玻璃底（B/C）用主色 8%；A 跟画布同色，滚起来才浮出。
-        backgroundColor: preset.barOf(context.colorScheme),
-        builder: (context) => AppBar(
-          leading: widget.leading ??
-              (canPop
-                  ? IconButton(
-                      onPressed: () => Navigator.of(context).maybePop(),
-                      icon: const GlyphIcon(Glyphs.chevronBack),
-                    )
-                  : null),
-          title: _titleOf(context),
-          actions: widget.actions,
+      body: Stack(
+        children: [
+          Column(
+            children: [
+              _header(context, canPop),
+              Expanded(child: body),
+            ],
+          ),
+          // dock 浮在内容底部；内容底部的让位由页面自己的
+          // ListView padding 负责（[dockClearanceOf]）。
+          if (dock != null)
+            Positioned(
+              left: 20,
+              right: 20,
+              bottom:
+                  NavigationDock.bottomMargin +
+                  MediaQuery.viewPaddingOf(context).bottom,
+              child: dock.foot,
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 顶部标题栏：固定在顶部，大标题随滚动收成内联小标题。
+  ///
+  /// 原来是浮起式标题栏实现；
+  /// 现在用框架的 Scaffold + AppBar 实现：标题栏固定在内容上方（不悬浮），
+  /// 底色由预设给；glass 预设（liquidGlass ultra）把底色降一点不透明度，
+  /// 透出一点画布，近似原来的玻璃感。内容不会滑到标题栏底下去，
+  /// 所以这里不做 BackdropFilter（浮在内容上的 dock 那边还有真的模糊）。
+  /// [_loading] 预留了加载指示（现在还没有地方把它置 true，能力先留着）。
+  Widget _header(BuildContext context, bool canPop) {
+    final preset = uiStylePreset;
+    final glass = preset.liquidGlass == LiquidGlassQuality.ultra;
+    final barColor = preset.barOf(context.colorScheme);
+    // 玻璃底降一点不透明度，透出一点画布；非玻璃预设保持不透明。
+    final background = glass
+        ? barColor.withValues(alpha: 0.82)
+        : barColor;
+    return Container(
+      color: background,
+      child: SafeArea(
+        top: true,
+        bottom: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ValueListenableBuilder<double>(
+              valueListenable: _offset,
+              builder: (context, _, _) => AppBar(
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                leading:
+                    widget.leading ??
+                    (canPop
+                        ? IconButton(
+                            onPressed: () =>
+                                Navigator.of(context).maybePop(),
+                            icon: const Icon(Icons.chevron_left),
+                          )
+                        : null),
+                title: _titleOf(context),
+                actions: widget.actions,
+              ),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: _loading,
+              builder: (context, loading, _) => loading
+                  ? const LinearProgressIndicator(minHeight: 2)
+                  : const SizedBox.shrink(),
+            ),
+          ],
         ),
       ),
-      body: body,
     );
   }
 }
@@ -250,7 +501,7 @@ class Section extends StatelessWidget {
   final List<Widget> children;
   final EdgeInsets padding;
 
-  /// 卡片圆角：跟预设走（A 24 / B 26 / C 28），曲率交给 prism 的 squircle。
+  /// 卡片圆角：跟预设走（A 24 / B 26 / C 28），曲率用框架的圆角。
   static double get radius => uiStylePreset.cardRadius;
 
   @override
@@ -279,10 +530,12 @@ class Section extends StatelessWidget {
               child: SectionTitle(title: title!, count: children.length),
             ),
           Card(
-            radius: radius,
+            margin: EdgeInsets.zero,
+            elevation: 0,
+            color: uiStylePreset.palette?.cardFill,
             shape: cardShapeOf(radius),
-            padding: EdgeInsets.zero,
-            child: ClipRSuperellipse(
+            clipBehavior: Clip.antiAlias,
+            child: ClipRRect(
               borderRadius: AppRadius.all(radius),
               child: Column(children: rows),
             ),
@@ -335,7 +588,7 @@ class ValueRow extends StatelessWidget {
   /// 整块替掉右侧的值，例如首页「本次请求」那颗数值胶囊。
   final Widget? trailing;
 
-  /// 行高统一 56：prism 的 listRowMinHeight。
+  /// 行高统一 56。
   static const minHeight = 56.0;
 
   @override
@@ -364,7 +617,7 @@ class ValueRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16),
     );
     if (onTap == null) return row;
-    // 按压反馈交给 prism 的 PressSurface，不再自己写 GestureDetector。
+    // 按压反馈交给 PressSurface（Material + InkWell），不再自己写 GestureDetector。
     return PressSurface(
       fill: const Color(0x00000000),
       shape: AppShape.none,
@@ -396,8 +649,8 @@ class ValueRow extends StatelessWidget {
         ),
         if (onTap != null && showChevron) ...[
           const SizedBox(width: 4),
-          GlyphIcon(
-            Glyphs.chevronForward,
+          Icon(
+            Icons.chevron_right,
             size: 13,
             color: colorScheme.onSurfaceVariant,
           ),
@@ -450,7 +703,7 @@ class ActionRow extends StatelessWidget {
   }
 }
 
-/// 在线绿，prism 的成功色。
+/// 在线绿。
 const onlineGreen = Color(0xFF2BA471);
 
 /// 状态圆点：在线绿 / 离线 onSurfaceVariant / 出错 error。

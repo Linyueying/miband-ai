@@ -1,10 +1,27 @@
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:flutter/material.dart';
 
 import 'bridge.dart';
 import 'kit.dart';
+
+/// 底部表单弹窗：用框架的 showModalBottomSheet 实现，调用处不用改。
+Future<T?> showFormSheet<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: scheme.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: builder,
+  );
+}
 
 const _thinkValues = ['', 'off', 'low', 'high', 'max'];
 const _thinkLabels = ['默认', '关', '低', '高', '最高'];
@@ -14,11 +31,11 @@ Future<void> showSimpleNote(
   required String title,
   required String message,
 }) {
-  return showFloatingDialog<void>(
+  return showDialog<void>(
     context: context,
-    child: AlertDialog(
-      title: title,
-      child: Padding(
+    builder: (_) => AlertDialog(
+      title: Text(title),
+      content: Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
         child: Text(
           message,
@@ -88,10 +105,10 @@ Future<void> showProviderMenu(
 /// 早先这里是「弹个 toast 就完事」，而 toast 在界面上压根没有被渲染，
 /// 所以用户看到的就是点了没反应 —— 现在结果直接回显，失败也给出原因。
 Future<void> showConnTest(BuildContext context, int index, String name) {
-  return showFloatingDialog<void>(
+  return showDialog<void>(
     context: context,
-    dismissible: false,
-    child: _TestDialog(index: index, name: name),
+    barrierDismissible: false,
+    builder: (_) => _TestDialog(index: index, name: name),
   );
 }
 
@@ -145,8 +162,8 @@ class _TestDialogState extends State<_TestDialog> {
     final scheme = context.colorScheme;
     final name = widget.name.isEmpty ? '这个供应商' : widget.name;
     return AlertDialog(
-      title: '测试连通性',
-      child: Padding(
+      title: const Text('测试连通性'),
+      content: Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -279,13 +296,17 @@ Future<void> showProviderEditor(
               ),
             ),
           ),
-          SegmentedControl<String>(
+          SegmentedButton<String>(
             segments: [
               for (var i = 0; i < _thinkValues.length; i++)
-                (_thinkValues[i], _thinkLabels[i]),
+                ButtonSegment<String>(
+                  value: _thinkValues[i],
+                  label: Text(_thinkLabels[i]),
+                ),
             ],
-            value: think,
-            onChanged: (v) => setSheetState(() => think = v),
+            selected: <String>{think},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => setSheetState(() => think = v.first),
           ),
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -302,9 +323,7 @@ Future<void> showProviderEditor(
           SizedBox(
             width: double.infinity,
             height: 48,
-            child: TonalButton(
-              size: TonalButtonSize.bar,
-              label: '保存',
+            child: FilledButton.tonal(
               onPressed: () {
                 final n = name.text.trim();
                 final u = url.text.trim();
@@ -328,6 +347,7 @@ Future<void> showProviderEditor(
                 });
                 Navigator.of(sheetContext).pop();
               },
+              child: const Text('保存'),
             ),
           ),
         ],
@@ -369,13 +389,12 @@ Future<void> showPromptEditor(BuildContext context, String text) {
         SizedBox(
           width: double.infinity,
           height: 48,
-          child: TonalButton(
-            size: TonalButtonSize.bar,
-            label: '保存',
+          child: FilledButton.tonal(
             onPressed: () {
               Bridge.call('setPrompt', {'text': controller.text.trim()});
               Navigator.of(sheetContext).pop();
             },
+            child: const Text('保存'),
           ),
         ),
       ],
@@ -396,9 +415,7 @@ Future<void> showChipEditor(BuildContext context, int index, String text) {
         SizedBox(
           width: double.infinity,
           height: 48,
-          child: TonalButton(
-            size: TonalButtonSize.bar,
-            label: '保存',
+          child: FilledButton.tonal(
             onPressed: () {
               final v = controller.text.trim();
               if (v.isEmpty) {
@@ -408,6 +425,7 @@ Future<void> showChipEditor(BuildContext context, int index, String text) {
               Bridge.call('saveChip', {'index': index, 'text': v});
               Navigator.of(sheetContext).pop();
             },
+            child: const Text('保存'),
           ),
         ),
       ],
@@ -458,12 +476,23 @@ class _Field extends StatelessWidget {
   }
 }
 
-/// 大圆角输入：prism 的 AppInputBorder 圆角 14 + surfaceContainerHighest 填充。
+/// 大圆角输入：圆角 14 + surfaceContainerHighest 填充，聚焦时主色描边。
 InputDecoration _inputDecoration(BuildContext context, String hint) {
+  final scheme = Theme.of(context).colorScheme;
+  OutlineInputBorder border([Color? sideColor, double width = 1]) =>
+      OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: sideColor == null
+            ? BorderSide.none
+            : BorderSide(color: sideColor, width: width),
+      );
   return InputDecoration(
     hintText: hint,
     filled: true,
-    border: AppShape.input.copyWith(borderRadius: AppRadius.all(14)),
+    fillColor: scheme.surfaceContainerHighest,
+    border: border(),
+    enabledBorder: border(),
+    focusedBorder: border(scheme.primary, 1.5),
   );
 }
 

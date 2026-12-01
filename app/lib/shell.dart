@@ -1,12 +1,12 @@
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'dart:ui' as ui;
 
-import 'glyphs.dart';
+import 'package:flutter/material.dart';
+
 import 'home_page.dart';
 import 'settings_page.dart';
 import 'style.dart';
 
-/// dock 槽：PrismPage 从这里拿到贴在底部的导航，以及它占多高。
+/// dock 槽：页面从这里拿到贴在底部的导航，以及它占多高。
 ///
 /// 这样首页/设置页不用知道自己是不是被 dock 包着——页面还是那两份，外壳换了一层。
 class DockSlot extends InheritedWidget {
@@ -28,6 +28,93 @@ class DockSlot extends InheritedWidget {
   @override
   bool updateShouldNotify(DockSlot oldWidget) =>
       inset != oldWidget.inset || foot != oldWidget.foot;
+}
+
+/// 底部导航 dock：悬浮胶囊 + BackdropFilter 玻璃模糊 + 两个目的地。
+class NavigationDock extends StatelessWidget {
+  const NavigationDock({
+    super.key,
+    required this.destinations,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  final List<NavigationDockDestination> destinations;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  /// dock 本体高度。
+  static const double height = 60;
+
+  /// dock 与屏幕底边的距离（不含安全区）。
+  static const double bottomMargin = 12;
+
+  /// dock 高度 + 底边距 + 安全区底边，内容要给它让出来。
+  static double insetOf(BuildContext context) =>
+      height + bottomMargin + MediaQuery.viewPaddingOf(context).bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(height / 2),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          height: height,
+          decoration: BoxDecoration(
+            color: scheme.surface.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(height / 2),
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < destinations.length; i++)
+                Expanded(
+                  child: InkWell(
+                    onTap: () => onSelected(i),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          destinations[i].icon,
+                          size: 22,
+                          color: i == selectedIndex
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          destinations[i].label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: i == selectedIndex
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// dock 的一个目的地：图标 + 文字。
+class NavigationDockDestination {
+  const NavigationDockDestination({
+    required this.icon,
+    required this.label,
+  });
+
+  final IconData icon;
+  final String label;
 }
 
 /// 外壳：glass 预设是「对话 / 设置」两个目的地 + 玻璃 dock；
@@ -53,10 +140,13 @@ class _AppShellState extends State<AppShell> {
     }
     return DockSlot(
       foot: NavigationDock(
-        // prism 的 glyph 集里没有对话气泡和调节滑杆，自己画（lib/glyphs.dart）。
+        // 对话气泡和调节滑杆用框架的 Icons。
         destinations: const [
-          NavigationDockDestination(glyph: AppGlyphs.chat, label: '对话'),
-          NavigationDockDestination(glyph: AppGlyphs.settings, label: '设置'),
+          NavigationDockDestination(
+            icon: Icons.chat_bubble_outline,
+            label: '对话',
+          ),
+          NavigationDockDestination(icon: Icons.tune, label: '设置'),
         ],
         selectedIndex: _index,
         onSelected: (i) => setState(() => _index = i),

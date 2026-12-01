@@ -5,10 +5,11 @@ import 'package:bandai_clean/bridge.dart';
 import 'package:bandai_clean/editors.dart';
 import 'package:bandai_clean/home_page.dart';
 import 'package:bandai_clean/kit.dart';
+import 'package:bandai_clean/style.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart';
 
 /// 测试环境默认 Ahem 字体，中文会画成方块；把系统里抽出来的思源黑体映射上去。
 Future<void> _loadCjkFont() async {
@@ -51,11 +52,15 @@ const _fixture = '''
 }
 ''';
 
-Widget _root() => PrismApp(
+Widget _root() => MaterialApp(
   title: 'BandAI',
   debugShowCheckedModeBanner: false,
   locale: const Locale('zh', 'CN'),
   supportedLocales: const [Locale('zh', 'CN')],
+  localizationsDelegates: const [
+    GlobalMaterialLocalizations.delegate,
+    GlobalWidgetsLocalizations.delegate,
+  ],
   theme: ThemeData(
     colorScheme: seededColorScheme(
       seedColor: const Color(0xFF2F7BEF),
@@ -63,11 +68,7 @@ Widget _root() => PrismApp(
       style: ColorStyle.soft,
     ),
   ),
-  builder: (context, child) => ViewScope(
-    size: MediaQuery.sizeOf(context),
-    isMobile: MediaQuery.sizeOf(context).width < 600,
-    child: ToastHost(child: child!),
-  ),
+  builder: (context, child) => ToastHost(child: child!),
   home: const HomePage(),
 );
 
@@ -156,10 +157,14 @@ void main() {
     );
 
     await tester.pumpWidget(
-      PrismApp(
+      MaterialApp(
         title: 'BandAI',
         locale: const Locale('zh', 'CN'),
         supportedLocales: const [Locale('zh', 'CN')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+        ],
         theme: ThemeData(
           colorScheme: seededColorScheme(
             seedColor: const Color(0xFF2F7BEF),
@@ -167,11 +172,7 @@ void main() {
             style: ColorStyle.soft,
           ),
         ),
-        builder: (context, child) => ViewScope(
-          size: MediaQuery.sizeOf(context),
-          isMobile: true,
-          child: child!,
-        ),
+        builder: (context, child) => child!,
         home: Builder(
           builder: (context) => GestureDetector(
             onTap: () => showConnTest(context, 0, 'DeepSeek'),

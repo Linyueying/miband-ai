@@ -96,10 +96,9 @@ adb shell "am start com.zpt.studio.bandai"
 
 ### 2. 手机端
 
-先解决两个不在仓库里的东西：
+先解决一个不在仓库里的东西：
 
-1. **prism_ui**：手机端 UI 库，[chen08209/prism_ui](https://github.com/chen08209/prism_ui)，不在本仓库内。clone 一份，然后把 `app/pubspec.yaml` 里 `prism_ui` 的 `path` 改成你本地那份的路径（仓库里现在写的是 `/opt/prism_ui_src`，按你的机器改）。
-2. **bandai-sdk.jar**：小米穿戴的 XMS 连接类（`com.xiaomi.xms.wearable.*`），从小米穿戴官方 App 的 dex 里提取，放到 `app/android/app/libs/`。仓库不带这部分字节码，没有它编不过，见下节。
+**bandai-sdk.jar**：小米穿戴的 XMS 连接类（`com.xiaomi.xms.wearable.*`），从小米穿戴官方 App 的 dex 里提取，放到 `app/android/app/libs/`。仓库不带这部分字节码，没有它编不过，见下节。
 
 然后：
 
@@ -143,7 +142,7 @@ bash app/test/jvm/run.sh
 | job | 做什么 | 需要什么 |
 |---|---|---|
 | `watch` | 协议单测 + `npm run release` 产 rpk，上传 artifact，打 tag 时发 Release | 无（无证书时用临时自签，产物只能自测） |
-| `flutter-check` | `flutter analyze` + Dart 单测 | 无（CI 里自己 clone prism_ui） |
+| `flutter-check` | `flutter analyze` + Dart 单测 | 无 |
 | `apk` | 构建手机端 APK | `BANDAI_SDK_JAR_B64`，没配就跳过，job 仍是绿的 |
 
 打 tag 发 Release：
@@ -169,7 +168,6 @@ git tag v2.2.4 && git push origin v2.2.4
 - 原厂手机 APK、原厂手表 rpk，以及它们的解包内容。
 - 从原厂 dex 抽出的 `bandai-sdk.jar`。
 - 任何证书、私钥、口令、API Key。
-- `prism_ui`（上游 UI 库，见上文）。
 
 「小米」「米家」「Xiaomi」等名称仅用于说明互操作对象，相关商标归其权利人所有。
 
@@ -180,7 +178,6 @@ git tag v2.2.4 && git push origin v2.2.4
 ## 致谢
 
 - [NEORUAA/Vela_input_method](https://github.com/NEORUAA/Vela_input_method)（MIT）——手表端输入法组件，仓库内保留其 LICENSE。
-- [chen08209/prism_ui](https://github.com/chen08209/prism_ui)——手机端 UI 库，未内置，按上文 clone 使用。
 
 ## License
 
