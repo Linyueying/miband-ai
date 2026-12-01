@@ -163,6 +163,23 @@ git tag v2.2.4 && git push origin v2.2.4
 
 证书必须 APK 与 rpk 用同一套，否则手环侧报 `AppNotInstalledException`。
 
+## 界面金图
+
+手机端 `app/test/ui_test.dart` 里有 3 个界面单测：聊天页收起、聊天页展开、连接测试通过。跑的时候会把界面渲染出来，跟 `app/test/goldens/` 里的 3 张标准截图（chat_collapsed、chat_expanded、conn_test_ok）逐像素比对，不一样就挂。
+
+界面改了之后金图也要跟着换：
+
+```bash
+cd app
+flutter test --update-goldens   # 重生成 3 张金图
+flutter test                    # 不带参数再跑一遍，确认 3 个单测全过
+```
+
+注意两点：
+
+- 生成完先用眼睛看一遍新图，确认画的是正常的聊天界面（不是空白或错乱的渲染）再提交；金图一提交，CI 就会按它比对。
+- 生成环境要跟 CI 一致（Flutter stable 3.50.x；本机和 CI 都没有 `/opt/bandai-flutter/fonts` 里的思源黑体，所以金图里的中文会显示为色块，这是正常的）。如果在装了思源黑体的机器上重生成，金图里的中文是实字，到了 CI（没有该字体）反而比对不上。
+
 ## 仓库不包含什么
 
 - 原厂手机 APK、原厂手表 rpk，以及它们的解包内容。

@@ -33,6 +33,7 @@ class BandAiApp extends StatelessWidget {
       // 框架自带的本地化（含中文）：对话框按钮、输入框长按菜单等系统文案用中文。
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
       ],
       // tinted = 彩色画布：surfaceContainer 带主色倾向，卡片再亮一档；

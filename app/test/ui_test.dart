@@ -59,6 +59,7 @@ Widget _root() => MaterialApp(
   supportedLocales: const [Locale('zh', 'CN')],
   localizationsDelegates: const [
     GlobalMaterialLocalizations.delegate,
+    GlobalCupertinoLocalizations.delegate,
     GlobalWidgetsLocalizations.delegate,
   ],
   theme: ThemeData(
@@ -163,6 +164,7 @@ void main() {
         supportedLocales: const [Locale('zh', 'CN')],
         localizationsDelegates: const [
           GlobalMaterialLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
           GlobalWidgetsLocalizations.delegate,
         ],
         theme: ThemeData(
