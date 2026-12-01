@@ -61,7 +61,7 @@ Future<void> showProviderMenu(
   Provider provider,
 ) {
   return showFormSheet<void>(
-    context: context,
+    context,
     builder: (sheetContext) => _SheetBox(
       title: provider.name.isEmpty ? '供应商' : provider.name,
       children: [
@@ -263,7 +263,7 @@ Future<void> showProviderEditor(
   var think = provider.think;
 
   return showFormSheet<void>(
-    context: context,
+    context,
     builder: (sheetContext) => StatefulBuilder(
       builder: (sheetContext, setSheetState) => _SheetBox(
         title: index >= 0 ? '编辑供应商' : '添加供应商',
@@ -360,7 +360,7 @@ Future<void> showProviderEditor(
 Future<void> showPromptEditor(BuildContext context, String text) {
   final controller = TextEditingController(text: text);
   return showFormSheet<void>(
-    context: context,
+    context,
     builder: (sheetContext) => _SheetBox(
       title: '系统提示词',
       scrollable: true,
@@ -406,7 +406,7 @@ Future<void> showPromptEditor(BuildContext context, String text) {
 Future<void> showChipEditor(BuildContext context, int index, String text) {
   final controller = TextEditingController(text: text);
   return showFormSheet<void>(
-    context: context,
+    context,
     builder: (sheetContext) => _SheetBox(
       title: index >= 0 ? '编辑短语' : '添加快捷短语',
       children: [

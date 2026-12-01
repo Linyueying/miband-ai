@@ -9,7 +9,7 @@ import 'style.dart';
 /// 顺手取当前主题的配色。
 /// 现在改成本地扩展，用法不变。
 extension AppBuildContext on BuildContext {
-  ColorScheme get colorScheme => Theme.of(context).colorScheme;
+  ColorScheme get colorScheme => Theme.of(this).colorScheme;
 }
 
 /// 文字的字号与字重：按 iOS 风格的字阶本地定义（数值是近似值）。
