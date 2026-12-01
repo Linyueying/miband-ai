@@ -111,7 +111,7 @@ jobs:
         run: git clone --depth 1 https://github.com/chen08209/prism_ui.git /tmp/prism_ui
 
       - name: 指向本地 prism_ui
-        run: "sed -i 's|path: ../prism_ui|path: /tmp/prism_ui|' app/pubspec.yaml"
+        run: "sed -i 's|path: /opt/prism_ui_src|path: /tmp/prism_ui|' app/pubspec.yaml"
 
       - name: 依赖解析
         run: flutter pub get
@@ -184,7 +184,7 @@ jobs:
         if: env.HAS_JAR == 'true'
         run: |
           git clone --depth 1 https://github.com/chen08209/prism_ui.git /tmp/prism_ui
-          sed -i 's|path: ../prism_ui|path: /tmp/prism_ui|' app/pubspec.yaml
+          sed -i 's|path: /opt/prism_ui_src|path: /tmp/prism_ui|' app/pubspec.yaml
 
       - name: 构建 APK
         if: env.HAS_JAR == 'true'
