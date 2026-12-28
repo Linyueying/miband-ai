@@ -1,5 +1,8 @@
 name: build
 
+# 发布口径：canonical tag = v<手环 versionName>（如 v2.3.0），CI 只认 v*。
+# 打 tag 前先把双端版本号与 README 同步好，check-versions job 会校验 tag 与
+# watch manifest versionName 一致，不一致直接失败，不会发出对不上的 Release。
 on:
   push:
     branches: [main]
@@ -8,12 +11,28 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # ── 版本号一致性：五处版本号 + README + tag 口径，先拦住再构建 ──────────
+  check-versions:
+    name: 版本号校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验版本号（tag 触发时连 tag 一起校验）
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            python3 tools/check-versions.py --tag "${{ github.ref_name }}"
+          else
+            python3 tools/check-versions.py
+          fi
+
   # ── 手表端 rpk：独立构建，使用仓库自有证书签名 ───────────────────
   watch:
     name: 手表端 rpk
+    needs: check-versions
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +74,10 @@ jobs:
         run: node test/proto.test.mjs
         working-directory: watch
 
+      - name: UI 回归单测
+        run: node test/ui.test.mjs
+        working-directory: watch
+
       - name: 构建 rpk
         run: npm run release
         working-directory: watch
@@ -76,31 +99,15 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rpk-${{ github.sha }}
+          name: bandai-rpk
           path: watch/dist/*.rpk
           if-no-files-found: error
           retention-days: 30
 
-      - name: 发布 RPK 到 Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: watch/dist/*.rpk
-          fail_on_unmatched_files: true
-          body: |
-            独立版 BandAI 自动构建产物（包名 `com.yueying.mibandai`）。
-
-            安装手环端：
-            ```bash
-            adb push *.rpk /data/local/tmp/app.rpk
-            adb shell "pm install /data/local/tmp/app.rpk"
-            ```
-
-            注意：手机 APK 与手环 RPK 必须使用同一套证书签名。
-
   # ── 手机端静态检查 + Dart 单测 + JVM 链路单测 ────────────────────
   flutter-check:
     name: Flutter 与链路单测
+    needs: check-versions
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -127,6 +134,10 @@ jobs:
         run: flutter test test/fixes_test.dart
         working-directory: app
 
+      - name: Flutter UI 单测
+        run: flutter test test/ui_test.dart
+        working-directory: app
+
       - name: 拉取小米官方 SDK 并运行 JVM 链路单测
         run: |
           bash tools/fetch-xms-sdk.sh
@@ -135,6 +146,7 @@ jobs:
   # ── 手机端 APK：自动拉取小米官方 AAR，独立构建发布 ───────────────
   apk:
     name: 手机端 APK
+    needs: check-versions
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -201,14 +213,70 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: apk-${{ github.sha }}
+          name: bandai-apk
           path: app/dist/*.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: 发布 APK 到 Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  # ── 发布：仅 v* tag 触发，双端 artifact 一次性发同一个 Release ──────────
+  release:
+    name: 发布 Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [watch, flutter-check, apk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载双端产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bandai-*
+          path: dist
+          merge-multiple: true
+
+      - name: 生成 Release 说明
+        run: |
+          ls -lh dist/
+          python3 - <<'PY'
+          import json, re
+          watch = json.load(open('watch/src/manifest.json'))
+          pubspec = open('app/pubspec.yaml').read()
+          phone = re.search(r'^version:\s*(\S+)', pubspec, re.M).group(1)
+          notes = f"""BandAI 手环端 v{watch['versionName']} · Android v{phone}
+
+          - 手环端 RPK：{watch['versionName']}（versionCode {watch['versionCode']}）
+          - 手机端 APK：{phone}
+          - 包名：`{watch['package']}`（双端一致）
+
+          ## 安装
+
+          手机端：安装 APK 后在设置里添加供应商（Base URL / API Key / 模型），
+          API Key 只存在手机端（Keystore 加密落盘），不下发手环。
+
+          手环端：
+          ```bash
+          adb push *.rpk /data/local/tmp/app.rpk
+          adb shell "pm install /data/local/tmp/app.rpk"
+          ```
+
+          ## 签名一致性
+
+          手机 APK 与手环 RPK 必须使用同一套证书签名，interconnect 通道才能匹配两端；
+          CI 构建时已校验双端证书指纹一致。换证书/换包名需先卸载旧版再装。
+          """
+          open('release-notes.md', 'w').write(notes)
+          print(notes)
+          PY
+
+      - name: 发布到 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: app/dist/*.apk
+          tag_name: ${{ github.ref_name }}
+          name: BandAI ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: |
+            dist/*.rpk
+            dist/*.apk
           fail_on_unmatched_files: true

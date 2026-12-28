@@ -9,28 +9,13 @@ import org.json.JSONObject;
 import java.util.Locale;
 
 /**
- * 配置下发：手环连上就问一句 config_req，手机直接把当前配置推回去，
- * 不需要用户手动点「同步」。
+ * 配置同步（v2）：手环连上发 hello，手机只回最小信息（供应商名 / 思考档 /
+ * 快捷短语 / 构建号）。baseUrl / API Key / system prompt 全部留在手机端，
+ * 永不下发手环——旧版整包下发配置的路径已删除，不要恢复。
  */
 public final class ConfigSync {
 
     private static final String PREF = "bandai_cfg";
-
-    public static String buildJson(Context ctx) {
-        try {
-            SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-            JSONObject payload = new JSONObject();
-            payload.put("type", "config_push");
-            payload.put("providers", new JSONArray(sp.getString("providers", "[]")));
-            payload.put("default", sp.getInt("default", 0));
-            payload.put("chips", new JSONArray(sp.getString("chips", "[]")));
-            payload.put("systemPrompt", sp.getString("system_prompt", ""));
-            return payload.toString();
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
 
     /**
      * v2：手环只问一句 hello，回它「够不够用」的最小信息 —— 供应商名、思考档、快捷短语、构建号。
@@ -137,18 +122,6 @@ public final class ConfigSync {
             PushHelper.pushRaw(ctx, o.toString(), null);
         } catch (Throwable ignored) {
         }
-    }
-
-    /** 异步推给已连接的手环（内部自己开线程）。 */
-    public static void push(final Context ctx) {
-        final String json = buildJson(ctx);
-        if (json == null) return;
-        PushHelper.pushConfig(ctx, json, new PushHelper.Callback() {
-            public void done(boolean ok, String msg) {
-                // 留痕：成功/失败都能在「最近请求」里看到
-                RequestLog.record(ctx, "cfg:" + (ok ? "ok" : msg), ok ? 200 : 500);
-            }
-        });
     }
 
     private ConfigSync() {

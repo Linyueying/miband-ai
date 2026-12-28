@@ -13,6 +13,7 @@ import com.yueying.bandai_clean.core.ConfigSync;
 import com.yueying.bandai_clean.core.ContextStore;
 import com.yueying.bandai_clean.core.CrashLog;
 import com.yueying.bandai_clean.core.RequestLog;
+import com.yueying.bandai_clean.core.SecretStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -100,7 +101,35 @@ public class MainActivity extends FlutterActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        migratePlaintextKeys();
         requestNotifyPermission();
+    }
+
+    /**
+     * 老版本把 API Key 明文存在 providers 里：启动时逐个加密成 enc:v1: 密文。
+     * 已是密文的跳过（幂等，每次启动跑都安全）；某个 Key 加密失败就保留原样
+     * 等下次启动再试，不因为迁移失败把 Key 弄丢。
+     */
+    private void migratePlaintextKeys() {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREF, Context.MODE_PRIVATE);
+            JSONArray arr = providers(sp);
+            boolean changed = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject p = arr.optJSONObject(i);
+                if (p == null) continue;
+                String key = p.optString("key", "");
+                if (key.length() == 0 || SecretStore.isEncrypted(key)) continue;
+                try {
+                    p.put("key", SecretStore.encrypt(key));
+                    changed = true;
+                } catch (Throwable t) {
+                    logs.add("Key 迁移加密失败，下次启动重试: " + t.getMessage());
+                }
+            }
+            if (changed) sp.edit().putString("providers", arr.toString()).apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -180,7 +209,7 @@ public class MainActivity extends FlutterActivity {
         } else if ("clearChat".equals(method)) {
             ChatLog.clear(this);
             toast("已清空最近对话");
-        } else if ("pushConfig".equals(method)) {
+        } else if ("pushHello".equals(method)) {
             if (providers(sp).length() == 0) {
                 toast("先添加一个供应商");
             } else {
@@ -226,7 +255,8 @@ public class MainActivity extends FlutterActivity {
             JSONObject p = new JSONObject();
             p.put("name", src.optString("name", ""));
             p.put("baseUrl", src.optString("baseUrl", ""));
-            p.put("key", src.optString("key", ""));
+            // Key 落盘前加密；加密失败走 catch 中止保存，绝不存明文
+            p.put("key", SecretStore.encrypt(src.optString("key", "")));
             p.put("model", src.optString("model", ""));
             String think = src.optString("think", "");
             if (!think.isEmpty()) p.put("think", think);
@@ -237,7 +267,8 @@ public class MainActivity extends FlutterActivity {
             if (index >= 0 && index < arr.length()) out.put(index, p);
             else out.put(p);
             sp.edit().putString("providers", out.toString()).apply();
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            toast("保存失败：" + t.getMessage());
         }
     }
 
@@ -288,7 +319,14 @@ public class MainActivity extends FlutterActivity {
         }
         final String name = p.optString("name", "供应商");
         final String baseUrl = p.optString("baseUrl", "");
-        final String key = p.optString("key", "");
+        String storedKey = p.optString("key", "");
+        final String key;
+        try {
+            key = SecretStore.decrypt(storedKey);
+        } catch (Throwable t) {
+            replyTest(result, probeResult(false, "API Key 解密失败", 0, 0, String.valueOf(t.getMessage())).toString());
+            return;
+        }
         final String model = p.optString("model", "");
         new Thread(new Runnable() {
             public void run() {
@@ -481,7 +519,8 @@ public class MainActivity extends FlutterActivity {
                 JSONObject p = rawProviders.optJSONObject(i);
                 if (p == null) continue;
                 JSONObject copy = new JSONObject(p.toString());
-                if (!exportIncludeKeys) copy.put("key", "");
+                // 导出含 Key 时写明文（用户主动导出）；不含时清空。密文绝不进导出文件。
+                copy.put("key", exportIncludeKeys ? SecretStore.decrypt(p.optString("key", "")) : "");
                 exportProviders.put(copy);
             }
             JSONObject all = new JSONObject();
@@ -513,6 +552,11 @@ public class MainActivity extends FlutterActivity {
             if (provs == null) {
                 toast("文件里没有供应商数据");
                 return;
+            }
+            // 导入文件里是明文 Key，落盘前逐个加密；任一失败就中止导入，不存明文
+            for (int i = 0; i < provs.length(); i++) {
+                JSONObject p = provs.optJSONObject(i);
+                if (p != null) p.put("key", SecretStore.encrypt(p.optString("key", "")));
             }
             SharedPreferences.Editor e = sp.edit()
                     .putString("providers", provs.toString())
@@ -564,7 +608,14 @@ public class MainActivity extends FlutterActivity {
                 JSONObject e = new JSONObject();
                 e.put("name", p.optString("name", ""));
                 e.put("baseUrl", p.optString("baseUrl", ""));
-                e.put("key", p.optString("key", ""));
+                // 编辑器里显示明文 Key；解密失败给空串，别把密文当 Key 显示/回存
+                String plainKey;
+                try {
+                    plainKey = SecretStore.decrypt(p.optString("key", ""));
+                } catch (Throwable t) {
+                    plainKey = "";
+                }
+                e.put("key", plainKey);
                 e.put("model", p.optString("model", ""));
                 e.put("think", p.optString("think", ""));
                 e.put("active", i == def);

@@ -11,7 +11,7 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * 请求日志 + 用量统计。由代理层（y1.e）调用 record() 写入。
+ * 请求日志 + 用量统计。由 ChatProxy / MainActivity / WatchRouter 调用 record() 写入。
  */
 public final class RequestLog {
 
@@ -25,27 +25,6 @@ public final class RequestLog {
     private static final String K_STAT_DAY_OK = "stat_day_ok";
     /** 明细上限：只影响 logs() 里能看到多少条，不影响今日/累计统计。 */
     private static final int MAX_LOGS = 100;
-
-    private static String lastUrl = "";
-
-    /** 代理层收到 fetch_request 时记下当前 URL，供回包记录使用。 */
-    public static synchronized void noteRequest(String url) {
-        if (url != null && url.length() > 0) lastUrl = url;
-    }
-
-    /** 代理层回包记录：url 非法时回落到最近的请求 URL，字节数按响应体长度估算。 */
-    public static synchronized void recordResp(Context ctx, String url, int code, Object data) {
-        String u = (url != null && url.startsWith("http")) ? url : lastUrl;
-        if (u == null || u.length() == 0) u = "-";
-        int bytes = 0;
-        if (data != null) {
-            try {
-                bytes = String.valueOf(data).getBytes("UTF-8").length;
-            } catch (Throwable ignored) {
-            }
-        }
-        record(ctx, u, code, 0L, bytes);
-    }
 
     public static synchronized void record(Context ctx, String url, int code) {
         record(ctx, url, code, 0L, 0);

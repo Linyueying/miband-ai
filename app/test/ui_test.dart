@@ -11,14 +11,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 /// 测试环境默认 Ahem 字体，中文会画成方块；把系统里抽出来的思源黑体映射上去。
-Future<void> _loadCjkFont() async {
+/// 返回是否真的加载到了 CJK 字体：CI 上没有这个字体文件，golden 像素对比
+/// 必然全红（方块字），所以 golden 只在有字体的本机跑；控件行为断言照常跑。
+Future<bool> _loadCjkFont() async {
   final file = File('/opt/bandai-flutter/fonts/NotoSansSC-Regular.ttf');
-  if (!file.existsSync()) return;
+  if (!file.existsSync()) return false;
   final bytes = file.readAsBytesSync();
   final data = ByteData.view(bytes.buffer, bytes.offsetInBytes, bytes.length);
   for (final family in ['Roboto', 'sans-serif']) {
     await (FontLoader(family)..addFont(Future.value(data))).load();
   }
+  return true;
 }
 
 const _fixture = '''
@@ -73,7 +76,7 @@ Widget _root() => PrismApp(
 
 void main() {
   testWidgets('最近对话：思考过程默认收起，点击展开', (tester) async {
-    await _loadCjkFont();
+    final hasCjk = await _loadCjkFont();
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
@@ -90,10 +93,12 @@ void main() {
     expect(find.text('展开'), findsOneWidget);
     expect(find.textContaining('不要堆成语'), findsNothing);
 
-    await expectLater(
-      find.byType(HomePage),
-      matchesGoldenFile('goldens/chat_collapsed.png'),
-    );
+    if (hasCjk) {
+      await expectLater(
+        find.byType(HomePage),
+        matchesGoldenFile('goldens/chat_collapsed.png'),
+      );
+    }
 
     await tester.tap(find.text('展开'));
     await tester.pumpAndSettle();
@@ -102,10 +107,12 @@ void main() {
     expect(find.textContaining('不要堆成语'), findsOneWidget);
     expect(find.textContaining('字数'), findsNothing);
 
-    await expectLater(
-      find.byType(HomePage),
-      matchesGoldenFile('goldens/chat_expanded.png'),
-    );
+    if (hasCjk) {
+      await expectLater(
+        find.byType(HomePage),
+        matchesGoldenFile('goldens/chat_expanded.png'),
+      );
+    }
   });
 
   testWidgets('toast 真的会被画出来（测试连通性就是靠它/对话框回显）', (tester) async {
@@ -128,7 +135,7 @@ void main() {
   });
 
   testWidgets('测试连通性：后端返回的结果真的显示在对话框里', (tester) async {
-    await _loadCjkFont();
+    final hasCjk = await _loadCjkFont();
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
@@ -190,9 +197,11 @@ void main() {
     expect(find.text('回复：pong'), findsOneWidget);
     expect(find.text('HTTP 200 · 812 ms'), findsOneWidget);
 
-    await expectLater(
-      find.byType(AlertDialog),
-      matchesGoldenFile('goldens/conn_test_ok.png'),
-    );
+    if (hasCjk) {
+      await expectLater(
+        find.byType(AlertDialog),
+        matchesGoldenFile('goldens/conn_test_ok.png'),
+      );
+    }
   });
 }

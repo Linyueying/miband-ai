@@ -48,7 +48,7 @@ public final class ChatLog {
         }
     }
 
-    /** 收到 fetch_request 时先落一条「只有提问、没有答案」的记录。 */
+    /** 收到 chat_req 时先落一条「只有提问、没有答案」的记录。 */
     public static synchronized void addQuestion(Context ctx, String user, String tag) {
         if (ctx == null || user == null || user.trim().length() == 0) return;
         if (!enabled(ctx)) return;

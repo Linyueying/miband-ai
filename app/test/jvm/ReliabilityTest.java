@@ -11,6 +11,7 @@ import com.yueying.bandai_clean.core.ContextStore;
 import com.yueying.bandai_clean.core.Jobs;
 import com.yueying.bandai_clean.core.Outbox;
 import com.yueying.bandai_clean.core.RequestLog;
+import com.yueying.bandai_clean.core.SecretStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -546,6 +547,16 @@ public class ReliabilityTest {
         eq("写入后会话数为 1", 1, ContextStore.sessionCount(ctx));
         ContextStore.clearSession(ctx, longSid);
         eq("clearSession 后会话数归 0", 0, ContextStore.sessionCount(ctx));
+
+        System.out.println("㉒ SecretStore 纯逻辑：明文直通 / 前缀判断（JVM 不碰 Keystore）");
+        eq("无前缀明文 decrypt 原样返回（老数据/测试种子直通）", "sk-test", SecretStore.decrypt("sk-test"));
+        eq("空 Key decrypt 返回空串", "", SecretStore.decrypt(""));
+        eq("null Key decrypt 返回空串", "", SecretStore.decrypt(null));
+        eq("空 Key encrypt 返回空串（不加密）", "", SecretStore.encrypt(""));
+        eq("已是密文 encrypt 原样返回（幂等，不双重加密）", "enc:v1:AAAA", SecretStore.encrypt("enc:v1:AAAA"));
+        ok("isEncrypted 认 enc:v1: 前缀", SecretStore.isEncrypted("enc:v1:AAAA"), "");
+        ok("isEncrypted 不认明文", !SecretStore.isEncrypted("sk-test"), "");
+        ok("isEncrypted 不认 null", !SecretStore.isEncrypted(null), "");
 
         System.out.println();
         System.out.println("结果：通过 " + pass + " 条，失败 " + fail + " 条");
