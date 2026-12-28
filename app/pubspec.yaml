@@ -1,7 +1,7 @@
 name: bandai_clean
 description: "BandAI 独立版：prism_ui 界面 + 自建 v2 链路（不注入宿主 APK）"
 publish_to: 'none'
-version: 3.2.2+113
+version: 3.2.3+114
 
 environment:
   sdk: ^3.13.7

@@ -221,7 +221,7 @@ jobs:
   # ── 发布：仅 v* tag 触发，双端 artifact 一次性发同一个 Release ──────────
   release:
     name: 发布 Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '42be0da59dbb8ef25c847768028974eb91153976')
     needs: [watch, flutter-check, apk]
     runs-on: ubuntu-latest
     permissions:
@@ -236,6 +236,31 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: 校验正式签名、版本和启动图标
+        run: |
+          tag="${{ github.ref_name }}"
+          if [ "$GITHUB_REF_TYPE" = branch ]; then tag=v2.3.1; fi
+          python3 tools/check-versions.py --tag "$tag"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          test -f dist/bandai-android-signed.apk
+          test -f dist/com.yueying.mibandai.release.${tag#v}-signed.rpk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs dist/bandai-android-signed.apk
+          python3 -m pip install Pillow
+          python3 - <<'PY'
+          import glob, zipfile, io
+          from PIL import Image
+          def pixels(data):
+              img = Image.open(io.BytesIO(data)).convert('RGB')
+              return img.size, img.tobytes()
+          for ext, paths in [('rpk', ['watch/src/common/logo.png']), ('apk', glob.glob('app/android/app/src/main/res/mipmap-*/ic_launcher.png'))]:
+              with zipfile.ZipFile(glob.glob('dist/*.'+ext)[0]) as z:
+                  images = {pixels(z.read(n)) for n in z.namelist() if n.endswith('.png')}
+                  assert paths and all(pixels(open(p,'rb').read()) in images for p in paths), ext
+                  print(ext, 'verified icons:', len(paths))
+          PY
+          sha256sum dist/*.apk dist/*.rpk
+
       - name: 生成 Release 说明
         run: |
           ls -lh dist/
@@ -249,6 +274,8 @@ jobs:
           - 手环端 RPK：{watch['versionName']}（versionCode {watch['versionCode']}）
           - 手机端 APK：{phone}
           - 包名：`{watch['package']}`（双端一致）
+
+          双端统一使用新版蓝白手环图标。
 
           ## 安装
 
@@ -273,8 +300,9 @@ jobs:
       - name: 发布到 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: BandAI ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: BandAI ${{ env.RELEASE_TAG }}
           body_path: release-notes.md
           files: |
             dist/*.rpk

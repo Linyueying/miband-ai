@@ -36,7 +36,7 @@ Widget _app(Widget home) => PrismApp(
 
 const _baseState = '''
 {
-  "build": "clean-14",
+  "build": "clean-15",
   "connected": true,
   "listening": true,
   "device": "小米手环 9",
