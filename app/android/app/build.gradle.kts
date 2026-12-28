@@ -6,12 +6,25 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// 复用 BandAI 那套证书：小米穿戴要求手机 APK 与手表 rpk 证书一致，
-// 我们的 rpk 就是用它签的（SHA-256 94d36e15…）。
+// 独立签名配置：优先读 app/android/bandai-keystore.properties（已 gitignore）。
+// 可运行仓库根目录 tools/gen-signing-key.sh 一键生成两端同源证书。
+val keystorePropsFile = rootProject.file("bandai-keystore.properties")
 val keystoreProps = Properties().apply {
-    val f = file("/opt/bandai-dev/apk/keystore/keystore-password.txt")
-    if (f.exists()) f.inputStream().use { load(it) }
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
 }
+val keystoreStoreFile = keystoreProps.getProperty("storeFile")
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.let { path ->
+        val f = file(path)
+        if (f.isAbsolute) f else rootProject.file(path)
+    }
+val hasReleaseSigning = keystoreStoreFile != null
+    && keystoreStoreFile.exists()
+    && !keystoreProps.getProperty("password").isNullOrEmpty()
+    && !keystoreProps.getProperty("alias").isNullOrEmpty()
 
 android {
     namespace = "com.yueying.bandai_clean"
@@ -24,44 +37,50 @@ android {
     }
 
     defaultConfig {
-        // 必须和手表 rpk 的 package 完全一致：小米穿戴用「包名+证书」认这个手表应用，
-        // 换个包名 launchWearApp 直接 AppNotInstalledException（探针实测）。
-        applicationId = "com.zpt.studio.bandai"
-        // XMS 要求 API 26+；bandai 宿主也是 26
+        // 必须与 watch/src/manifest.json 的 package 完全一致，
+        // 否则小米穿戴 interconnect 通道无法匹配两端应用。
+        applicationId = "com.yueying.mibandai"
         minSdk = 26
         targetSdk = 33
-        // 覆盖安装老注入版（versionCode 46）要更大
         versionCode = 113
         versionName = "3.2.2"
     }
 
     signingConfigs {
-        create("bandai") {
-            storeFile = file("/opt/bandai-dev/apk/keystore/bandai-test.keystore")
-            storePassword = keystoreProps.getProperty("password")
-            keyAlias = keystoreProps.getProperty("alias")
-            keyPassword = keystoreProps.getProperty("password")
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = keystoreStoreFile
+                storePassword = keystoreProps.getProperty("password")
+                keyAlias = keystoreProps.getProperty("alias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: keystoreProps.getProperty("password")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
         }
     }
 
     buildTypes {
         release {
-            // 混淆会把类名改掉，方舟/壳子都靠反射找类，这里一律关掉
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("bandai")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
-            signingConfig = signingConfigs.getByName("bandai")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 }
 
 dependencies {
-    // 从原版 APK 的 dex 里抽出来的整包运行时（小米穿戴 SDK + 它依赖的 R8 重命名库，
-    // 去掉了 com.sarmon 的应用层类）。z1.i 这类类会 new androidx.navigation.c／d.n，
-    // 只抽 com.xiaomi 会 NoClassDefFound，所以整包带上。
-    implementation(files("libs/bandai-sdk.jar"))
+    // 小米官方公开分发的穿戴第三方通信 SDK（由 tools/fetch-xms-sdk.sh 下载到 libs/）
+    implementation(files("libs/xms-wearable-lib_1.4_release.aar"))
 }
 
 kotlin {

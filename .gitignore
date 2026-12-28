@@ -18,6 +18,7 @@ app/android/app/libs/
 *.jks
 *.pem
 *.p12
+watch/sign/
 app/android/bandai-keystore.properties
 
 # 本地环境

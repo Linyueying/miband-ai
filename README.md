@@ -9,16 +9,14 @@
 
 ## 当前版本
 
-| 端 | 版本 | 说明 |
-|---|---|---|
-| 手机端 `app/` | bandai-clean **3.2.2+113**，构建标记 `clean-14` | 设置页底部显示“构建 clean-14” |
-| 手表端 `watch/` | RPK **2.2.3**，versionCode **139**，顶栏标记 `c15` | `watch/src/manifest.json` |
-
-这两个版本是一对，`更新.md`（2026-11-13）里记的当前正式搭配就是 clean-14 + 2.2.3。clean-14 只修了手机端 dock 切页闪现（两页用 `IndexedStack` 常驻，切页只换 index），没改双端协议；2.2.3 只修了手表端第二次对话打字时整屏上滚、输入被键盘遮住（草稿拆成独立的 `.draftbox`）。
+| 端 | 包名 | 版本 | 说明 |
+|---|---|---|---|
+| 手机端 `app/` | `com.yueying.mibandai` | **3.2.2+113**，构建标记 `clean-14` | Flutter + Android，直连小米官方 XMS Wearable SDK 1.4 |
+| 手表端 `watch/` | `com.yueying.mibandai` | RPK **2.2.3**，versionCode **139**，顶栏标记 `c15` | 小米 Vela 快应用（`watch/src/manifest.json`） |
 
 ## 它是怎么工作的
 
-手环和手机通过小米穿戴的 `system.interconnect` 通道通信，包名必须完全一致，都是 `com.zpt.studio.bandai`。
+手环和手机通过小米穿戴的 `system.interconnect` 通道通信，两端包名与签名证书必须完全一致（默认均为 `com.yueying.mibandai`）。
 
 ```
 手环                          手机
@@ -26,150 +24,157 @@
   │ ───────────────────────────────> │
   │  ① 查/建 session，带上最近 20 条历史
   │  ② 拼 system prompt，调供应商 API
-  │  ③ 剥掉 reasoning，只回正文      │
+  │  ③ 剥掉 reasoning，只回正文
   │ <─────────────────────────────── │
   │  chat_res {rid, text}            │
 ```
 
 关键分工：
 
-- **手环只发一句话**。不拼 system prompt，不带历史，不碰 API Key，断线重连、去重（rid 幂等）、快捷短语这些事也都在协议层处理，逻辑在 `watch/src/common/proto.js`，有单测。
-- **手机端做全部业务**。供应商配置、system prompt、会话历史、思考档位、HTTP 请求、重试和发件箱都在手机端。默认供应商示例是 DeepSeek（`https://api.deepseek.com/v1/chat/completions`），在设置页里改，Key 只存在手机上。
-- **每次进手环都是新会话**。启动换 session 号，不用手动清空。
-
-这是 v2 链路。`docs/protocol.md` 记的是更早的 v1 注入版协议（手环发 `fetch_request`、手机只做哑代理），留着当历史备忘，不要按它写新代码。
+- **手环只发一句话**。不拼 system prompt，不带历史，不碰 API Key；断线重连、去重（`rid` 幂等）、快捷短语本地缓存都在协议层处理，纯逻辑在 `watch/src/common/proto.js`，有单测。
+- **手机端做全部业务**。供应商配置、system prompt、会话历史、思考档位、HTTP 请求、重试与下行发件箱都在手机端；API Key 只留在手机端（导出配置时支持隐藏 Key 脱敏）。
+- **每次进手环都是新会话**。退出快应用重进自动换 session 号，无需手动清空。
 
 ## 目录
 
 ```
 watch/                  手表端：Vela 快应用（rpk），跑在小米手环 9 / 10 上
   src/manifest.json     包名 / 版本 / features / designWidth（212）
-  src/pages/index/      聊天页（index.ux，约 800 行）
-  src/common/proto.js   v2 协议纯逻辑，可在 Node 里单测
+  src/pages/index/      聊天页（index.ux）
+  src/common/proto.js   v2 协议与折行分块纯逻辑（Node 可单测）
   src/components/InputMethod/
-                        自带拼音输入法：T9 / 26 键 / 全键盘 / 弧形 / 横屏，
-                        词典 cn.txt、jp.txt，来自 NEORUAA/Vela_input_method（MIT）
+                        自带拼音输入法，来自 NEORUAA/Vela_input_method（MIT）
   test/proto.test.mjs   协议单测
 app/                    手机端：Flutter + Android
   lib/                  界面（home_page、settings_page、shell、kit、style）
                         + 桥接（bridge）+ 编辑器（editors）
   android/app/src/main/java/com/yueying/bandai_clean/
     MainActivity.java / XmsLink.java / LinkService.java / BootReceiver.java
-    core/               ChatProxy（聊天代理 / 提示词注入）、ContextStore（会话历史）、
-                        ConfigSync（配置下发）、ChatLog / RequestLog、
-                        Jobs / Outbox（重试与发件箱）、WatchRouter、PromptInjector
-  test/                 ui_test.dart、3 张界面金图、JVM 链路实测（test/jvm/）
-tools/                  开发期脚本：字典生成、SDK 安装、模拟器截图
-docs/                   protocol.md（v1 备忘）、真机截图
-.github/workflows/      build.yml（见“自动构建”）
-env.sh                  统一环境变量：ANDROID_SDK_ROOT / JAVA_HOME
+    core/               ChatProxy / ContextStore / ConfigSync / ChatLog /
+                        RequestLog / Jobs / Outbox / WatchRouter
+  test/                 fixes_test.dart、ui_test.dart、JVM 链路实测（test/jvm/）
+tools/                  构建与开发辅助脚本：
+                        fetch-xms-sdk.sh（拉取小米官方 SDK AAR）
+                        gen-signing-key.sh（一键生成两端同源证书）
+                        build-dict.js / install-sdk.sh / emu-*.sh
+docs/                   protocol.md（早期 v1 历史备忘）、真机截图
+.github/workflows/      build.yml（双端自动测试与发布）
+env.sh                  环境变量模板：ANDROID_SDK_ROOT / JAVA_HOME
 ```
 
-## 快速开始
+## 快速开始（完全独立构建）
 
-### 0. 环境
+### 0. 环境准备
 
-- JDK 17、Node 18+、Flutter（Dart SDK ^3.13.7）
-- Android 命令行 SDK：`platforms;android-33` + `build-tools;35.0.0`，`tools/install-sdk.sh` 可以装
-- Vela 快应用工具链：`aiot-toolkit` 2.x
-- 改 `env.sh` 里的 `ANDROID_SDK_ROOT` / `JAVA_HOME`，然后 `source ./env.sh`
+- JDK 17、Node 18+、Flutter（Dart SDK ^3.13.7）、`openssl`、`unzip`
+- Android 命令行 SDK（可用 `tools/install-sdk.sh` 安装）
+- `source ./env.sh`（或确保 `ANDROID_SDK_ROOT` / `JAVA_HOME` 已配置）
 
-### 1. 手表端
+### 1. 生成你自己的两端同源证书（首次执行）
 
 ```bash
-cd watch && npm install
-npm run build                 # aiot build --complete-feature --enable-jsc → dist/*.rpk
-node test/proto.test.mjs      # 协议单测
+bash tools/gen-signing-key.sh
 ```
 
-`--enable-jsc` 不能省：不开时 `index.js` 可能超过 500KB，手环解包卡住。
+脚本会生成一套全新的 RSA 2048 证书，并自动配置到两端（全部已被 `.gitignore` 忽略，不会提交到 Git）：
 
-装到手环：
+- 手机端：`~/.bandai-signing/bandai.keystore` + `app/android/bandai-keystore.properties`
+- 手表端：`watch/sign/{,release/,debug/}{certificate,private}.pem`
+
+> 请务必离线备份 `~/.bandai-signing/`，以后覆盖升级需要继续使用同一套证书。
+
+### 2. 构建手表端 RPK
+
+```bash
+cd watch
+npm install
+node test/proto.test.mjs      # 协议单测
+npm run release               # aiot release --complete-feature --enable-jsc → dist/*.rpk
+```
+
+`--enable-jsc` 不能省：不开时 `index.js` 可能超过 500KB，手环解包会卡住。
+
+安装到手环：
 
 ```bash
 adb push dist/*.rpk /data/local/tmp/app.rpk
 adb shell "pm install /data/local/tmp/app.rpk"   # 成功回 onInstallResult: pkg(success 0)
-adb shell "am start com.zpt.studio.bandai"
+adb shell "am start com.yueying.mibandai"
 ```
 
-同一个 `versionName` + `versionCode` 装不上（Vela 静默跳过），每次迭代都要提 `versionCode`。
+同一个 `versionName` + `versionCode` 无法覆盖安装（Vela 会静默跳过），每次迭代都需要递增 `watch/src/manifest.json` 的 `versionCode`。
 
-### 2. 手机端
+### 3. 拉取小米官方 SDK 并构建手机端 APK
 
-先解决两个不在仓库里的东西：
-
-1. **prism_ui**：手机端 UI 库，[chen08209/prism_ui](https://github.com/chen08209/prism_ui)，不在本仓库内。clone 一份，然后把 `app/pubspec.yaml` 里 `prism_ui` 的 `path` 改成你本地那份的路径（仓库里现在写的是 `/opt/prism_ui_src`，按你的机器改）。
-2. **bandai-sdk.jar**：小米穿戴的 XMS 连接类（`com.xiaomi.xms.wearable.*`），从小米穿戴官方 App 的 dex 里提取，放到 `app/android/app/libs/`。仓库不带这部分字节码，没有它编不过，见下节。
-
-然后：
+`prism_ui` 已在 `app/pubspec.yaml` 通过 Git 锁定版本自动拉取；小米穿戴 SDK 使用小米 Vela 官方公开文档分发的原版 `xms-wearable-lib_1.4_release.aar`（脚本会自动校验 SHA-256）：
 
 ```bash
+bash tools/fetch-xms-sdk.sh
 cd app
 flutter pub get
 flutter build apk --release
 ```
 
-签名配置放 `app/android/bandai-keystore.properties`（已 gitignore）：
+产物位于 `app/build/app/outputs/flutter-apk/app-release.apk`。未配置 `app/android/bandai-keystore.properties` 时也能编译（产出未签名包，仅作编译验证）。
 
-```properties
-storeFile=/绝对路径/your.keystore
-password=口令
-alias=别名
-```
-
-没有这个文件时构建的是未签名产物。
-
-### 3. 链路单测（不用真机，JVM 直跑）
+### 4. 运行自动化测试
 
 ```bash
-export BANDAI_SDK_JAR=/path/bandai-sdk.jar
+# 手表端协议与排版单测
+node watch/test/proto.test.mjs
+
+# 手机端 Flutter 静态检查与单测
+cd app && flutter analyze --no-fatal-infos --no-fatal-warnings && flutter test test/fixes_test.dart
+
+# 手机端 Java 核心链路单测（JVM 直跑，自动使用小米官方 AAR）
 bash app/test/jvm/run.sh
 ```
 
-跑的是 `ChatProxy` + `Jobs` + `Outbox`：同 rid 重发只请求一次、请求中重发只补 ack、上下文按会话带全、503 自动重试、答案进发件箱。需要 `android.jar`（`source ./env.sh` 后一般在 SDK 里）和 `bandai-sdk.jar`，`org.json` 的 jar 会自动从 Maven 下载。
+## 签名与包名须知
 
-## 签名必须两端一致（最容易踩的坑）
+小米穿戴用「包名 + 证书」匹配手机 App 与手环快应用：
 
-小米穿戴用「包名 + 证书」认手表应用。手机 APK 与手表 rpk 证书不一致时，手环侧 `launchWearApp` 直接报 `AppNotInstalledException`，而且不会告诉你是签名问题。
+- **两端必须同包名、同证书**：包名已在 `app/android/app/build.gradle.kts` 与 `watch/src/manifest.json` 统一为 `com.yueying.mibandai`。如需改名，两端必须同步修改。
+- **换证书 / 换包名需先卸载旧版**：安装前先卸载手机与手环上先前不同证书的旧版本。
+- **交付前复核指纹**：
+  ```bash
+  apksigner verify --print-certs app/build/app/outputs/flutter-apk/app-release.apk
+  openssl x509 -in watch/sign/release/certificate.pem -noout -fingerprint -sha256
+  ```
+- **关于小米运动健康鉴权**：如果官方正式版小米运动健康拦截了未审核的第三方包名/证书（表现为 `requestPermission` 失败或消息不通），正式公开发行需向小米穿戴开放平台申请接入并登记包名与证书指纹；个人自有设备调试需借助调试版小米运动健康或相应调试环境。
 
-- 一个 keystore，同时签 APK 和 rpk（rpk 用 `aiot release` 时会读项目里的证书）。
-- 包名必须是 `com.zpt.studio.bandai`，换包名同样不行。
-- 交付前核对三样：`apksigner verify --print-certs`、手环界面上的构建标记（手机端设置页底部的 `clean-14`、手表端顶栏的 `c15`）。
+## 自动构建与发布（GitHub Actions）
 
-## 自动构建
+`.github/workflows/build.yml` 在 push 到 `main`、PR、打 `v*` tag 或手动触发时自动运行：
 
-`.github/workflows/build.yml`，push 到 main、打 `v*` tag 或手动触发都会跑：
-
-| job | 做什么 | 需要什么 |
+| job | 做什么 | 所需 secrets |
 |---|---|---|
-| `watch` | 协议单测 + `npm run release` 产 rpk，上传 artifact，打 tag 时发 Release | 无（无证书时用临时自签，产物只能自测） |
-| `flutter-check` | `flutter analyze` + Dart 单测 | 无（CI 里自己 clone prism_ui） |
-| `apk` | 构建手机端 APK | `BANDAI_SDK_JAR_B64`，没配就跳过，job 仍是绿的 |
+| `watch` | 协议单测 + `npm run release` 产 RPK，校验签名块，打 tag 时发布 Release | 可选：`RPK_CERT_PEM` / `RPK_KEY_PEM`（未配则用临时自签） |
+| `flutter-check` | `flutter analyze` + `fixes_test.dart` + 拉取官方 AAR 跑 JVM 链路单测 | 无 |
+| `apk` | 自动拉取小米官方 AAR + 构建 APK + 校验双端证书指纹一致，打 tag 时发布 Release | 可选：`BANDAI_KEYSTORE_B64` / `BANDAI_KEYSTORE_PASS` / `BANDAI_KEYSTORE_ALIAS` |
 
-打 tag 发 Release：
+配置好你的签名 secrets 后，打 tag 即可一键独立发布双端产物：
 
 ```bash
 git tag v2.2.4 && git push origin v2.2.4
 ```
 
-产物按签名来源命名：`*-repo-signed.rpk`（仓库 secrets 里的证书）、`*-ci-selfsigned.rpk`（临时自签）。
-
-### 可选 secrets
+### 发布用 Secrets（运行 `tools/gen-signing-key.sh` 后按提示填入）
 
 | secret | 用途 |
 |---|---|
-| `RPK_CERT_PEM` / `RPK_KEY_PEM` | rpk 签名证书与私钥（PEM 原文）。不配则用临时自签 |
-| `BANDAI_SDK_JAR_B64` | 从官方 App 的 dex 抽出的 `bandai-sdk.jar`，base64。不配则跳过 APK 构建 |
-| `BANDAI_KEYSTORE_B64` / `BANDAI_KEYSTORE_PASS` / `BANDAI_KEYSTORE_ALIAS` | APK 签名证书，base64 + 口令 + 别名。不配则 release 包不签名 |
+| `RPK_CERT_PEM` / `RPK_KEY_PEM` | 手表端 RPK 签名证书与私钥（PEM 原文） |
+| `BANDAI_KEYSTORE_B64` | 手机端 APK 签名 keystore 的 base64（必须与 `RPK_CERT_PEM` 同源） |
+| `BANDAI_KEYSTORE_PASS` | keystore 口令 |
+| `BANDAI_KEYSTORE_ALIAS` | key alias（默认 `bandai`） |
 
-证书必须 APK 与 rpk 用同一套，否则手环侧报 `AppNotInstalledException`。
+CI 在同时检测到 `BANDAI_KEYSTORE_B64` 与 `RPK_CERT_PEM` 时会自动比对两端 SHA-256 指纹，不一致会直接中止构建，避免发出不配对的产物。
 
 ## 仓库不包含什么
 
-- 原厂手机 APK、原厂手表 rpk，以及它们的解包内容。
-- 从原厂 dex 抽出的 `bandai-sdk.jar`。
+- 任何第三方 APK、rpk 或从中提取的字节码。
+- 小米官方 `xms-wearable-lib_1.4_release.aar` 二进制（由 `tools/fetch-xms-sdk.sh` 按需从小米官方 CDN 拉取）。
 - 任何证书、私钥、口令、API Key。
-- `prism_ui`（上游 UI 库，见上文）。
 
 「小米」「米家」「Xiaomi」等名称仅用于说明互操作对象，相关商标归其权利人所有。
 
@@ -180,7 +185,7 @@ git tag v2.2.4 && git push origin v2.2.4
 ## 致谢
 
 - [NEORUAA/Vela_input_method](https://github.com/NEORUAA/Vela_input_method)（MIT）——手表端输入法组件，仓库内保留其 LICENSE。
-- [chen08209/prism_ui](https://github.com/chen08209/prism_ui)——手机端 UI 库，未内置，按上文 clone 使用。
+- [chen08209/prism_ui](https://github.com/chen08209/prism_ui)——手机端 UI 库。
 
 ## License
 

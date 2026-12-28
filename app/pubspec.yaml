@@ -10,7 +10,9 @@ dependencies:
   flutter:
     sdk: flutter
   prism_ui:
-    path: /opt/prism_ui_src
+    git:
+      url: https://github.com/chen08209/prism_ui.git
+      ref: '9e72834'
 
 dev_dependencies:
   flutter_test:

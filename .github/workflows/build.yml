@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 jobs:
-  # ── 手表端 rpk：纯自建，不依赖任何原厂文件 ──────────────────────
+  # ── 手表端 rpk：独立构建，使用仓库自有证书签名 ───────────────────
   watch:
     name: 手表端 rpk
     runs-on: ubuntu-latest
@@ -27,20 +27,25 @@ jobs:
           RPK_CERT_PEM: ${{ secrets.RPK_CERT_PEM }}
           RPK_KEY_PEM: ${{ secrets.RPK_KEY_PEM }}
         run: |
-          mkdir -p watch/sign
+          mkdir -p watch/sign/release watch/sign/debug
           if [ -n "$RPK_CERT_PEM" ] && [ -n "$RPK_KEY_PEM" ]; then
-            echo "使用仓库 secrets 里的证书（与你的手机端一致）"
-            printf '%s\n' "$RPK_CERT_PEM" > watch/sign/certificate.pem
-            printf '%s\n' "$RPK_KEY_PEM"  > watch/sign/private.pem
-            chmod 600 watch/sign/private.pem
-            echo "artifact_suffix=repo-signed" >> "$GITHUB_ENV"
+            echo "使用仓库 secrets 里的自有证书"
+            printf '%s\n' "$RPK_CERT_PEM" > "$RUNNER_TEMP/certificate.pem"
+            printf '%s\n' "$RPK_KEY_PEM"  > "$RUNNER_TEMP/private.pem"
+            echo "artifact_suffix=signed" >> "$GITHUB_ENV"
           else
-            echo "::warning::未配置 RPK_CERT_PEM / RPK_KEY_PEM，改用临时自签证书。产物只能装在同样用该自签证书签过手机端的设备上。"
+            echo "::warning::未配置 RPK_CERT_PEM / RPK_KEY_PEM，改用临时自签证书（仅作编译自测）。"
             openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
               -subj "/O=miband-ai CI/CN=miband-ai self-signed" \
-              -keyout watch/sign/private.pem -out watch/sign/certificate.pem 2>/dev/null
+              -keyout "$RUNNER_TEMP/private.pem" -out "$RUNNER_TEMP/certificate.pem" 2>/dev/null
             echo "artifact_suffix=ci-selfsigned" >> "$GITHUB_ENV"
           fi
+          for dir in watch/sign watch/sign/release watch/sign/debug; do
+            cp "$RUNNER_TEMP/certificate.pem" "$dir/certificate.pem"
+            cp "$RUNNER_TEMP/private.pem"     "$dir/private.pem"
+            chmod 600 "$dir/private.pem"
+          done
+          openssl x509 -in "$RUNNER_TEMP/certificate.pem" -noout -fingerprint -sha256
 
       - name: 安装依赖
         run: npm install --no-audit --no-fund
@@ -54,21 +59,18 @@ jobs:
         run: npm run release
         working-directory: watch
 
-      - name: 重命名产物（标明签名来源，避免和作者签名版重名）
+      - name: 重命名产物与校验信息
         run: |
           for f in dist/*.rpk; do mv "$f" "${f%.rpk}-${{ env.artifact_suffix }}.rpk"; done
-          ls -lh dist/
-        working-directory: watch
-
-      - name: 产物信息
-        run: |
           ls -lh dist/*.rpk
           python3 - <<'PY'
           import json, zipfile, glob
           f = sorted(glob.glob('dist/*.rpk'))[-1]
           m = json.loads(zipfile.ZipFile(f).read('manifest.json'))
           print("package=%s version=%s(%s)" % (m['package'], m['versionName'], m['versionCode']))
-          print("rpk signed:", b'RPK Sig Block 42' in open(f, 'rb').read())
+          signed = b'RPK Sig Block 42' in open(f, 'rb').read()
+          print("rpk signed:", signed)
+          assert signed, "RPK 未正确写入签名块"
           PY
         working-directory: watch
 
@@ -79,39 +81,39 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: 发布到 Release
+      - name: 发布 RPK 到 Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: watch/dist/*.rpk
           fail_on_unmatched_files: true
           body: |
-            手表端 rpk 自动构建，签名来源：${{ env.artifact_suffix }}。
+            独立版 BandAI 自动构建产物（包名 `com.yueying.mibandai`）。
 
-            安装：
+            安装手环端：
+            ```bash
             adb push *.rpk /data/local/tmp/app.rpk
             adb shell "pm install /data/local/tmp/app.rpk"
+            ```
 
-            注意：rpk 必须与手机端 APK 用同一套证书签名，否则手环侧报
-            AppNotInstalledException。自签证书产物只适合自测。
+            注意：手机 APK 与手环 RPK 必须使用同一套证书签名。
 
-  # ── 手机端的静态检查 + 单测（纯 Dart，不需要 XMS jar）──────────
+  # ── 手机端静态检查 + Dart 单测 + JVM 链路单测 ────────────────────
   flutter-check:
-    name: Flutter 检查
+    name: Flutter 与链路单测
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-
-      - name: 取 UI 依赖
-        run: git clone --depth 1 https://github.com/chen08209/prism_ui.git /tmp/prism_ui
-
-      - name: 指向本地 prism_ui
-        run: "sed -i 's|path: /opt/prism_ui_src|path: /tmp/prism_ui|' app/pubspec.yaml"
 
       - name: 依赖解析
         run: flutter pub get
@@ -121,89 +123,92 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
         working-directory: app
 
-      - name: Dart 单测
-        run: flutter test test/ui_test.dart
+      - name: Dart 回归单测
+        run: flutter test test/fixes_test.dart
         working-directory: app
-        continue-on-error: true
 
-  # ── 手机端 APK：需要你自己从官方 App dex 里抽的 bandai-sdk.jar ────
-  # 未配置 BANDAI_SDK_JAR_B64 时整段跳过，job 仍是绿的。
+      - name: 拉取小米官方 SDK 并运行 JVM 链路单测
+        run: |
+          bash tools/fetch-xms-sdk.sh
+          bash app/test/jvm/run.sh
+
+  # ── 手机端 APK：自动拉取小米官方 AAR，独立构建发布 ───────────────
   apk:
-    name: 手机端 APK（可选）
+    name: 手机端 APK
     runs-on: ubuntu-latest
-    env:
-      HAS_JAR: ${{ secrets.BANDAI_SDK_JAR_B64 != '' }}
     steps:
       - uses: actions/checkout@v4
-        if: env.HAS_JAR == 'true'
-
-      - name: 未配置 bandai-sdk.jar，跳过
-        if: env.HAS_JAR != 'true'
-        run: echo "::notice::没有配置 BANDAI_SDK_JAR_B64，跳过 APK 构建。见 README「自动构建」一节。"
 
       - uses: actions/setup-java@v4
-        if: env.HAS_JAR == 'true'
         with:
           distribution: temurin
           java-version: '17'
 
       - uses: subosito/flutter-action@v2
-        if: env.HAS_JAR == 'true'
         with:
           channel: stable
           cache: true
 
-      - name: 放入 bandai-sdk.jar
-        if: env.HAS_JAR == 'true'
-        env:
-          SDK_JAR_B64: ${{ secrets.BANDAI_SDK_JAR_B64 }}
-        run: |
-          mkdir -p app/android/app/libs
-          printf '%s' "$SDK_JAR_B64" | base64 -d > app/android/app/libs/bandai-sdk.jar
-          ls -lh app/android/app/libs/
+      - name: 拉取小米官方穿戴 SDK AAR
+        run: bash tools/fetch-xms-sdk.sh
 
-      - name: 可选签名配置
-        if: env.HAS_JAR == 'true'
+      - name: 配置 APK 签名并核对两端证书一致
         env:
           KS_B64: ${{ secrets.BANDAI_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.BANDAI_KEYSTORE_PASS }}
           KS_ALIAS: ${{ secrets.BANDAI_KEYSTORE_ALIAS }}
+          RPK_CERT_PEM: ${{ secrets.RPK_CERT_PEM }}
         run: |
-          if [ -z "$KS_B64" ]; then
-            echo "::warning::未配置 BANDAI_KEYSTORE_B64，release 包不会签名（仅作编译验证）"
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
+            echo "::warning::未配置 BANDAI_KEYSTORE_B64 / BANDAI_KEYSTORE_PASS，release APK 将不签名（仅作编译验证）。"
+            echo "apk_suffix=unsigned" >> "$GITHUB_ENV"
             exit 0
           fi
+          ALIAS="${KS_ALIAS:-bandai}"
           printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/bandai.keystore"
           {
             echo "storeFile=$RUNNER_TEMP/bandai.keystore"
             echo "password=$KS_PASS"
-            echo "alias=${KS_ALIAS:-bandai}"
+            echo "alias=$ALIAS"
           } > app/android/bandai-keystore.properties
+          echo "apk_suffix=signed" >> "$GITHUB_ENV"
 
-      - name: 取 UI 依赖
-        if: env.HAS_JAR == 'true'
-        run: |
-          git clone --depth 1 https://github.com/chen08209/prism_ui.git /tmp/prism_ui
-          sed -i 's|path: /opt/prism_ui_src|path: /tmp/prism_ui|' app/pubspec.yaml
+          KS_FP="$(keytool -list -v -keystore "$RUNNER_TEMP/bandai.keystore" -alias "$ALIAS" -storepass "$KS_PASS" 2>/dev/null | awk '/SHA256:/ {print $2; exit}')"
+          echo "APK Keystore SHA-256: $KS_FP"
+          if [ -n "$RPK_CERT_PEM" ]; then
+            printf '%s\n' "$RPK_CERT_PEM" > "$RUNNER_TEMP/rpk-cert.pem"
+            PEM_FP="$(openssl x509 -in "$RUNNER_TEMP/rpk-cert.pem" -noout -fingerprint -sha256 | sed 's/^.*=//')"
+            echo "RPK Cert     SHA-256: $PEM_FP"
+            if [ -z "$KS_FP" ] || [ "$KS_FP" != "$PEM_FP" ]; then
+              echo "::error::APK Keystore 与 RPK_CERT_PEM 证书指纹不一致，已中止构建！"
+              exit 1
+            fi
+            echo "✓ 双端证书指纹校验一致"
+          fi
 
       - name: 构建 APK
-        if: env.HAS_JAR == 'true'
         run: |
           flutter pub get
           flutter build apk --release
         working-directory: app
 
+      - name: 整理产物
+        run: |
+          mkdir -p app/dist
+          APK_SRC="$(ls app/build/app/outputs/flutter-apk/app-release*.apk | head -n 1)"
+          cp "$APK_SRC" "app/dist/bandai-android-${{ env.apk_suffix }}.apk"
+          ls -lh app/dist/
+
       - uses: actions/upload-artifact@v4
-        if: env.HAS_JAR == 'true'
         with:
           name: apk-${{ github.sha }}
-          path: app/build/app/outputs/flutter-apk/*.apk
-          if-no-files-found: warn
+          path: app/dist/*.apk
+          if-no-files-found: error
           retention-days: 30
 
       - name: 发布 APK 到 Release
-        if: env.HAS_JAR == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/app/outputs/flutter-apk/*.apk
-          fail_on_unmatched_files: false
+          files: app/dist/*.apk
+          fail_on_unmatched_files: true
