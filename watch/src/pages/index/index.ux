@@ -1,19 +1,35 @@
 <import name="input-method" src="../../components/InputMethod/InputMethod.ux"></import>
+<import name="band-button" src="../../components/BandButton.ux"></import>
 <template>
   <div class="chatwrap">
-    <!-- 顶部：标题 + 构建标记 + 状态，压成一行 -->
     <div class="head" if="{{!chipsOpen}}">
-      <text class="title">BandAI</text>
-      <text class="tag">· c15</text>
-      <text class="meta">{{metaText}}</text>
+      <div class="brand" if="{{!kb}}">
+        <text class="title">BandAI</text>
+        <text class="tag">{{list.length && provider ? provider : 'c16'}}</text>
+      </div>
+      <div class="status">
+        <div class="dot {{online ? (ready ? 'ready' : 'waiting') : ''}}"></div>
+        <text class="meta">{{status}}</text>
+      </div>
     </div>
 
-    <!-- 对话区：一排一排的纯文字（用户: / AI:），单列左对齐，上下滚动 -->
     <scroll id="list" class="list" scroll-y="true" scroll-top="{{scrollTop}}" if="{{!chipsOpen}}">
-      <text class="empty" if="{{list.length === 0 && !draftOpen}}">点上面输入框开始对话</text>
+      <div class="welcome" if="{{list.length === 0 && !kb && !thinking}}" onclick="openKb">
+        <div class="wave">
+          <div class="peak low"></div>
+          <div class="peak mid"></div>
+          <div class="peak"></div>
+          <div class="peak mid"></div>
+          <div class="peak low"></div>
+        </div>
+        <text class="greeting">想问点什么？</text>
+        <text class="hint">{{provider || '点这里开始输入'}}</text>
+      </div>
       <text class="msg {{$item.cls}}" style="height: {{$item.h}}px; margin-top: {{$item.mt}}px;" for="{{list}}">{{$item.line}}</text>
-      <!-- 等回包时的提示，避免用户以为卡死 -->
-      <text class="msg think" if="{{thinking}}" style="height: {{thinkH}}px;">{{thinkText}}</text>
+      <div class="thinking" if="{{thinking}}" style="height: {{thinkH}}px;">
+        <div class="anim-spin"><div class="spark"></div></div>
+        <text class="think">{{online ? thinkText : '等待重连…'}}</text>
+      </div>
     </scroll>
 
     <!-- 正在输入的内容：独立的草稿区，不再塞进 #list（塞进列表里就会跟着列表一起滚到键盘下面去）。
@@ -22,32 +38,30 @@
       <text class="msg me" style="height: {{$item.h}}px; margin-top: {{$item.mt}}px;" for="{{draftList}}">{{$item.line}}</text>
     </scroll>
 
-    <!-- 快捷短语：整屏选择页（大按钮，一屏 6~7 条，多了上下滚） -->
     <div class="chipfull" if="{{chipsOpen}}">
       <div class="ch-head">
-        <text class="ch-title">快捷短语</text>
-        <text class="ch-close" onclick="toggleChips">收起</text>
+        <text class="title">快捷短语</text>
+        <band-button kind="close" label="收起" @action="toggleChips"></band-button>
       </div>
-      <scroll id="chiplist" class="ch-list" scroll-y="true">
-        <div class="ch-item" for="{{chips}}" onclick="useChip($item)">
-          <text class="ch-item-t">{{$item}}</text>
+      <scroll id="chiplist" class="card-list scroll" scroll-y="true">
+        <div class="card-item" for="{{chips}}" onclick="useChip($item)">
+          <div class="card-wrapper">
+            <text class="card-title">{{$item}}</text>
+            <text class="card-arrow">+</text>
+          </div>
         </div>
-        <text class="ch-empty" if="{{chips.length === 0}}">手机端还没配快捷短语</text>
+        <text class="hint empty" if="{{chips.length === 0}}">请在手机端添加短语</text>
       </scroll>
     </div>
 
-    <!-- 输入行 -->
     <div class="bar" if="{{!chipsOpen}}">
-      <div class="input" onclick="openKb">
-        <text class="input-t">{{input ? '正在输入 · 见上方' : (kb ? '点这里收起键盘' : '点这里输入…')}}</text>
-      </div>
-      <div class="send" onclick="send"><text class="send-t">发送</text></div>
+      <band-button kind="field" label="{{kb ? '收起键盘' : (input ? '继续编辑草稿' : '点这里输入')}}" @action="openKb"></band-button>
+      <band-button kind="send" label="发送" @action="send"></band-button>
     </div>
 
-    <!-- 工具行：开新对话只能退出手环应用重进（每次进都是新 session） -->
     <div class="tools" if="{{!kb && !chipsOpen}}">
-      <div class="tbtn" onclick="toggleChips"><text class="tbtn-t">短语</text></div>
-      <div class="tbtn tbtn2" onclick="clearAll"><text class="tbtn-t tbtn-t2">清屏</text></div>
+      <band-button kind="tool" label="短语" @action="toggleChips"></band-button>
+      <band-button kind="clear" label="清屏" @action="clearAll"></band-button>
     </div>
 
     <div class="kbpad" if="{{kb && !chipsOpen}}"></div>
@@ -584,6 +598,9 @@ export default {
 </script>
 
 <style>
+@import '../../components/ResonaUI/list.css';
+@import '../../components/ResonaUI/loading.css';
+
 .kbpad {
   width: 212px;
   /* 键盘占位：实测 IME 高 310 设计px（281 设备px）+ 8 设计px 余量 = 318。
@@ -595,32 +612,50 @@ export default {
   width: 212px;
   height: 100%;
   flex-direction: column;
-  background-color: #ffffff;
+  align-items: center;
+  background-color: #000000;
 }
 .head {
   width: 212px;
-  height: 34px;
-  flex-direction: row;
+  padding-top: 22px;
+  flex-direction: column;
   align-items: center;
-  padding-left: 20px;
-  padding-right: 20px;
-  padding-top: 10px;
+}
+.brand {
+  height: 25px;
+  align-items: center;
 }
 .title {
-  font-size: 16px;
-  color: #111111;
+  font-size: 18px;
+  color: #f4f8fc;
   font-weight: bold;
 }
 .tag {
+  max-width: 68px;
+  lines: 1;
+  text-overflow: ellipsis;
   font-size: 11px;
-  color: #9fb4d6;
-  margin-left: 3px;
+  margin-left: 5px;
+  color: #94a6ba;
 }
+.status {
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+  margin-right: 5px;
+  background-color: #ff977c;
+}
+.waiting { background-color: #ffd078; }
+.ready { background-color: #75ebcc; }
 .meta {
-  flex: 1;
-  font-size: 10px;
-  color: #7d8ea8;
-  text-align: right;
+  max-width: 134px;
+  font-size: 13px;
+  color: #c6d2df;
   lines: 1;
   text-overflow: ellipsis;
 }
@@ -628,172 +663,99 @@ export default {
   width: 212px;
   flex: 1;
   flex-direction: column;
-  /* 胶囊屏两侧是弧边，留 14 免得首尾字被切 */
-  padding-left: 14px;
-  padding-right: 14px;
-  padding-top: 8px;
-  padding-bottom: 6px;
+  padding: 8px 14px 6px 14px;
 }
-/* 草稿区：独立一块，夹在 #list 和 .bar 之间。
-   最多 3 行（3×20 + 4 折行余量 = 64），超了只在这个框里滚，不跟消息列表抢高度，
-   也别写 flex:1 —— 那是 #list 的份。 */
-.draftbox {
-  width: 212px;
-  max-height: 64px;
-  padding-left: 14px;
-  padding-right: 14px;
-  padding-bottom: 2px;
+.welcome {
+  width: 184px;
+  margin-top: 72px;
   flex-direction: column;
+  align-items: center;
 }
-.empty {
-  font-size: 15px;
-  color: #b9c3d4;
-  margin-top: 96px;
-  padding-left: 4px;
+.wave {
+  width: 72px;
+  height: 72px;
+  border-radius: 36px;
+  background-color: #102c27;
+  justify-content: center;
+  align-items: center;
 }
-/* 一条消息 = 一个 text 节点，高度由 JS 按折行数算好后写进 style。
-   高度按 行数×20 给，并且多留一行余量：高度不够会把下面的消息盖住（老 bug）。 */
-.think {
-  color: #8a97a8;
+.peak {
+  width: 5px;
+  height: 36px;
+  margin-left: 2px;
+  margin-right: 2px;
+  border-radius: 3px;
+  background-color: #75ebcc;
 }
+.mid { height: 23px; }
+.low { height: 11px; }
+.greeting {
+  font-size: 20px;
+  font-weight: bold;
+  color: #f4f8fc;
+  margin-top: 14px;
+}
+.hint {
+  width: 184px;
+  text-align: center;
+  font-size: 14px;
+  color: #a5b6c9;
+  margin-top: 6px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.empty { margin-top: 132px; }
+/* 与 blocksOf 的测量值配套，卡片内边距不能挤占正文宽度。 */
 .msg {
   width: 184px;
   font-size: 15px;
   line-height: 20px;
-  color: #23324d;
 }
-.me {
-  color: #1f5fd0;
+.me { color: #75ebcc; }
+.ai { color: #f0f4f8; }
+.thinking { align-items: center; }
+.spark {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: #75ebcc;
 }
-.ai {
-  color: #23324d;
+.think {
+  margin-left: 5px;
+  color: #b1c2d4;
+  font-size: 14px;
 }
-/* 快捷短语整屏页：44 头 + 476 列表 = 520 */
+.draftbox {
+  width: 212px;
+  max-height: 64px;
+  padding: 0px 14px 2px 14px;
+  flex-direction: column;
+  background-color: #10211f;
+}
 .chipfull {
   width: 212px;
   height: 100%;
   flex-direction: column;
-  background-color: #ffffff;
 }
 .ch-head {
   width: 212px;
-  height: 44px;
-  flex-direction: row;
+  height: 76px;
+  padding: 30px 33px 6px 33px;
   align-items: center;
-  padding-left: 10px;
-  padding-right: 10px;
-}
-.ch-title {
-  flex: 1;
-  font-size: 16px;
-  color: #111111;
-  font-weight: bold;
-}
-.ch-close {
-  font-size: 14px;
-  color: #1f5fd0;
-}
-.ch-list {
-  width: 212px;
-  flex: 1;
-  flex-direction: column;
-  padding-left: 14px;
-  padding-right: 14px;
-}
-.ch-item {
-  width: 184px;
-  height: 64px;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  background-color: #f4f8ff;
-  border-radius: 14px;
-  margin-top: 8px;
-  padding-left: 10px;
-  padding-right: 10px;
-}
-.ch-item-t {
-  font-size: 17px;
-  color: #1f5fd0;
-  text-align: center;
-  lines: 1;
-  text-overflow: ellipsis;
-}
-.ch-empty {
-  font-size: 15px;
-  color: #b9c3d4;
-  margin-top: 180px;
-  text-align: center;
+  justify-content: space-between;
 }
 .bar {
-  width: 212px;
-  height: 40px;
-  flex-direction: row;
+  width: 184px;
+  height: 48px;
   align-items: center;
-  padding-left: 14px;
-  padding-right: 14px;
+  justify-content: space-between;
 }
-.input {
-  width: 132px;
-  height: 32px;
-  border-radius: 10px;
-  background-color: #f4f8ff;
-  justify-content: center;
-  padding-left: 8px;
-  padding-right: 8px;
-}
-.input-t {
-  font-size: 12px;
-  color: #23324d;
-  lines: 1;
-  text-overflow: ellipsis;
-}
-.input-ph {
-  font-size: 15px;
-  color: #b9c3d4;
-}
-.send {
-  width: 44px;
-  height: 32px;
-  margin-left: 6px;
-  border-radius: 10px;
-  background-color: #3d7eff;
-  justify-content: center;
-  align-items: center;
-}
-.send-t {
-  font-size: 15px;
-  color: #ffffff;
-}
+/* 底部两键收窄并上移，避开胶囊屏圆弧。 */
 .tools {
-  width: 212px;
-  height: 50px;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  padding-left: 14px;
-  padding-right: 14px;
-  padding-bottom: 8px;
-}
-/* 两格：短语 / 清屏（88×2 + 8 间距 = 184，点击区域够大） */
-.tbtn {
-  width: 88px;
-  height: 38px;
-  margin-left: 4px;
-  margin-right: 4px;
-  border-radius: 12px;
-  background-color: #eaf2ff;
-  align-items: center;
-  justify-content: center;
-}
-.tbtn2 {
-  background-color: #f2f4f7;
-}
-.tbtn-t {
-  font-size: 15px;
-  color: #1f5fd0;
-}
-.tbtn-t2 {
-  color: #5b7ba6;
+  width: 148px;
+  height: 78px;
+  padding-top: 4px;
+  align-items: flex-start;
+  justify-content: space-between;
 }
 </style>

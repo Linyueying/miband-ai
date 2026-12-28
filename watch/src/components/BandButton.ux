@@ -1,0 +1,62 @@
+<template>
+  <div class="button {{kind}} {{pressed ? 'pressed' : ''}}"
+    ontouchstart="press" ontouchend="release" ontouchmove="release" onclick="tap">
+    <text class="label {{kind}}-label">{{label}}</text>
+  </div>
+</template>
+
+<script>
+export default {
+  props: { label: { default: '' }, kind: { default: 'tool' } },
+  data: { pressed: false },
+  press () { this.pressed = true },
+  release () { this.pressed = false },
+  tap () {
+    this.release()
+    this.$emit('action', {})
+  }
+}
+</script>
+
+<style>
+.button {
+  width: 70px;
+  height: 38px;
+  border-radius: 19px;
+  background-color: #191f26;
+  align-items: center;
+  justify-content: center;
+}
+.label {
+  font-size: 15px;
+  color: #eff5fa;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.tool-label { color: #75ebcc; }
+.field {
+  width: 120px;
+  padding: 0px 10px;
+}
+.field-label {
+  font-size: 14px;
+  color: #ced9e3;
+}
+.send {
+  width: 56px;
+  background-color: #75ebcc;
+}
+.send-label {
+  color: #072a23;
+  font-weight: bold;
+}
+.close {
+  width: 52px;
+  height: 32px;
+}
+.close-label {
+  font-size: 14px;
+  color: #75ebcc;
+}
+.pressed { background-color: #425b61; }
+</style>

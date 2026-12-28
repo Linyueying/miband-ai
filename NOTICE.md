@@ -7,6 +7,15 @@ Copyright (C) 2026 Linyueying. Licensed under GPL-3.0 (see LICENSE).
 
 ## 第三方组件与公开依赖
 
+### ResonaUI
+
+手环端 `watch/src/components/ResonaUI/` 按需移植自
+[ResonaUI](https://github.com/MingChengNetworkStudio/ResonaUI/tree/7c050516d92704e111d070a7131cd74c84075f91/src/common/css)
+的 `list.css` 和 `loading.css`。版权归 B4QAQ@MCNS 所有，原始 MIT 许可见
+[LICENSE](watch/src/components/ResonaUI/LICENSE)。
+BandAI 精简了样式，按 212 设计宽度调整卡片、字号、旋转提示和短语列表入场动画。
+通信、存储和输入法继续使用 BandAI 现有实现。
+
 ### Vela_input_method
 
 `watch/src/components/InputMethod/` 来自

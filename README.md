@@ -5,14 +5,16 @@
 
 把大模型接进小米手环：在手环上打字、看回答，手机端做代理。手环只负责输入和显示，API Key 不出手机，不拼上下文，不存历史。
 
-![手表端界面](docs/screenshots/rpk-2.0.1-快捷短语整屏.png)
+![BandAI 首页、对话和快捷短语](docs/screenshots/bandai-2.3.0-preview.png)
+
+手环端 2.3.0 界面预览。使用页面模板、样式和示例数据在浏览器中模拟 212 × 520 胶囊屏，实际字体和折行以设备为准。
 
 ## 当前版本
 
 | 端 | 包名 | 版本 | 说明 |
 |---|---|---|---|
 | 手机端 `app/` | `com.yueying.mibandai` | **3.2.2+113**，构建标记 `clean-14` | Flutter + Android，直连小米官方 XMS Wearable SDK 1.4 |
-| 手表端 `watch/` | `com.yueying.mibandai` | RPK **2.2.3**，versionCode **139**，顶栏标记 `c15` | 小米 Vela 快应用（`watch/src/manifest.json`） |
+| 手表端 `watch/` | `com.yueying.mibandai` | RPK **2.3.0**，versionCode **140**，空屏标记 `c16` | 小米 Vela 快应用（`watch/src/manifest.json`） |
 
 ## 它是怎么工作的
 
@@ -42,9 +44,12 @@ watch/                  手表端：Vela 快应用（rpk），跑在小米手环
   src/manifest.json     包名 / 版本 / features / designWidth（212）
   src/pages/index/      聊天页（index.ux）
   src/common/proto.js   v2 协议与折行分块纯逻辑（Node 可单测）
+  src/components/BandButton.ux  带按压反馈的通用按钮
+  src/components/ResonaUI/      按胶囊屏调整的卡片与动效（MIT，见 NOTICE.md）
   src/components/InputMethod/
                         自带拼音输入法，来自 NEORUAA/Vela_input_method（MIT）
   test/proto.test.mjs   协议单测
+  test/ui.test.mjs      页面与按钮交互回归
 app/                    手机端：Flutter + Android
   lib/                  界面（home_page、settings_page、shell、kit、style）
                         + 桥接（bridge）+ 编辑器（editors）
@@ -122,6 +127,7 @@ flutter build apk --release
 ```bash
 # 手表端协议与排版单测
 node watch/test/proto.test.mjs
+node watch/test/ui.test.mjs
 
 # 手机端 Flutter 静态检查与单测
 cd app && flutter analyze --no-fatal-infos --no-fatal-warnings && flutter test test/fixes_test.dart
