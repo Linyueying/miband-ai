@@ -119,7 +119,13 @@ public final class ChatProxy {
         }
         String baseUrl = p.optString("baseUrl", "");
         String url = joinUrl(baseUrl);
-        String key = p.optString("key", "");
+        String key;
+        try {
+            key = SecretStore.decrypt(p.optString("key", ""));
+        } catch (Throwable t) {
+            failLog(ctx, text, p.optString("name", ""), 0, "API Key 解密失败");
+            return err(rid, 0, "手机端 API Key 解密失败，请在手机端重新填写 Key");
+        }
         String model = p.optString("model", "");
         if (model.length() == 0) model = "gpt-4o-mini";
         String provider = p.optString("name", model);

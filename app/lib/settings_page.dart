@@ -436,7 +436,7 @@ class SettingsPage extends StatelessWidget {
         ValueRow(
           label: '立即重推配置',
           subtitle: '把手环端的供应商、提示词、短语重新下发一次',
-          onTap: () => Bridge.call('pushConfig'),
+          onTap: () => Bridge.call('pushHello'),
           value: '同步',
           valueColor: context.colorScheme.primary,
         ),

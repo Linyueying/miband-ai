@@ -703,7 +703,7 @@ Widget _primaryButton(
 Widget _secondaryButton(BuildContext context) {
   final scheme = context.colorScheme;
   const label = '重推配置';
-  void onPressed() => Bridge.call('pushConfig');
+  void onPressed() => Bridge.call('pushHello');
   return switch (uiStylePreset.secondaryAction) {
     SecondaryActionStyle.text => TextButton(
       onPressed: onPressed,

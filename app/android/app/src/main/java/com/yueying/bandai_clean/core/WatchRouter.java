@@ -58,14 +58,14 @@ public final class WatchRouter {
         } catch (Throwable ignored) {
         }
         try {
-            if ("chat_req".equals(type) || "fetch_request".equals(type)) {
+            if ("chat_req".equals(type)) {
                 // 带 rid：完全交给 ChatProxy 做幂等判断（重放 / 补 ack / 新请求）
                 if (rid.length() == 0 && isDuplicate(type + "|" + session + "|" + user)) {
                     com.yueying.bandai_clean.XmsLink.note(app, "↺ 忽略重复提问（4 秒内同内容，无 rid）");
                     return;
                 }
                 ChatProxy.handle(app, text);
-            } else if ("hello".equals(type) || "config_req".equals(type)) {
+            } else if ("hello".equals(type)) {
                 // rpk 起来第一件事就是 hello，顺手带上它手里的配置版本号：
                 // → {"type":"hello","cfg":"1a2b3c4d"}
                 // ← 一致：{"type":"hello_ack","ready":true,…,"cfg":"1a2b3c4d","same":true}（不带 chips）
