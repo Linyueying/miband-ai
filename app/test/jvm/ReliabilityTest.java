@@ -554,9 +554,9 @@ public class ReliabilityTest {
         eq("null Key decrypt 返回空串", "", SecretStore.decrypt(null));
         eq("空 Key encrypt 返回空串（不加密）", "", SecretStore.encrypt(""));
         eq("已是密文 encrypt 原样返回（幂等，不双重加密）", "enc:v1:AAAA", SecretStore.encrypt("enc:v1:AAAA"));
-        ok("isEncrypted 认 enc:v1: 前缀", SecretStore.isEncrypted("enc:v1:AAAA"));
-        ok("isEncrypted 不认明文", !SecretStore.isEncrypted("sk-test"));
-        ok("isEncrypted 不认 null", !SecretStore.isEncrypted(null));
+        ok("isEncrypted 认 enc:v1: 前缀", SecretStore.isEncrypted("enc:v1:AAAA"), "");
+        ok("isEncrypted 不认明文", !SecretStore.isEncrypted("sk-test"), "");
+        ok("isEncrypted 不认 null", !SecretStore.isEncrypted(null), "");
 
         System.out.println();
         System.out.println("结果：通过 " + pass + " 条，失败 " + fail + " 条");
