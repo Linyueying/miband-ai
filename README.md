@@ -1,21 +1,23 @@
-# BandAI · 小米手环 AI 对话助手
+# BandAI · 小米手环助手
 
-**[下载 Android 手机端 v3.2.2（APK）](https://github.com/Linyueying/miband-ai/releases/download/watch-v2.3.0/bandai-android-3.2.2-signed.apk)**
+**[下载手机端 v3.2.2（APK）](https://github.com/Linyueying/miband-ai/releases/download/watch-v2.3.0/bandai-android-3.2.2-signed.apk)**
 
 **[下载手环端 v2.3.0（RPK）](https://github.com/Linyueying/miband-ai/releases/download/watch-v2.3.0/com.yueying.mibandai.release.2.3.0-signed.rpk)**
 
-首次使用请安装两端。以上正式版已验证签名证书一致。[版本说明与 SHA-256 校验值](https://github.com/Linyueying/miband-ai/releases/tag/watch-v2.3.0) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
+首次使用请安装两端，签名证书已核对一致。
+
+[版本说明与校验值](https://github.com/Linyueying/miband-ai/releases/tag/watch-v2.3.0) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
+
+在小米手环上提问和追问，Android 手机负责调用 AI 模型。手环无需单独联网。
+
+[![手环界面预览](https://cdn.jsdelivr.net/gh/Linyueying/miband-ai@443d4384e61fcd848526233509e8e7ac3e9897c3/docs/screenshots/bandai-2.3.0-preview.png)](docs/screenshots/bandai-2.3.0-preview.png)
+
+*手环端 v2.3.0 模拟预览* · [在 GitHub 查看原图](docs/screenshots/bandai-2.3.0-preview.png)
 
 [![构建与测试](https://github.com/Linyueying/miband-ai/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Linyueying/miband-ai/actions/workflows/build.yml)
 [![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-在小米手环上打字提问、阅读回答、继续追问。Android 手机负责联网调用你选择的模型，手环无须单独联网，也无须输入 API Key。
-
 [快速开始](#快速开始) · [使用技巧](#使用技巧) · [常见问题](#常见问题) · [工作原理](#工作原理) · [本地构建](#本地构建) · [参与贡献](#参与贡献)
-
-![BandAI 手环端首页、对话和快捷短语界面](docs/screenshots/bandai-2.3.0-preview.png)
-
-*手环端 v2.3.0 的 212 × 520 胶囊屏模拟预览。实际字体、折行和触控体验以设备为准。*
 
 ## 快速开始
 
