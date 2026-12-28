@@ -18,10 +18,17 @@ app/android/app/libs/
 *.jks
 *.pem
 *.p12
+*.pfx
+*.key
 watch/sign/
 app/android/bandai-keystore.properties
 
-# 本地环境
+# 本地环境（禁止提交本地密钥配置；仅保留示例模板）
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 env.local.sh
 *.log
 *.tmp
