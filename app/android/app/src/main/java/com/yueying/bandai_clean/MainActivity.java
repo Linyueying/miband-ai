@@ -46,6 +46,7 @@ public class MainActivity extends FlutterActivity {
     private static final int REQ_EXPORT = 0x9A01;
     private static final int REQ_IMPORT = 0x9A02;
     private static final int REQ_NOTIFY = 0x9A03;
+    private boolean exportIncludeKeys = true;
 
     @Override
     public void configureFlutterEngine(FlutterEngine engine) {
@@ -204,6 +205,7 @@ public class MainActivity extends FlutterActivity {
         } else if ("clearCrash".equals(method)) {
             CrashLog.clear(this);
         } else if ("exportConfig".equals(method)) {
+            exportIncludeKeys = a.optBoolean("includeKeys", true);
             startPicker(REQ_EXPORT);
         } else if ("importConfig".equals(method)) {
             startPicker(REQ_IMPORT);
@@ -473,15 +475,24 @@ public class MainActivity extends FlutterActivity {
         if (uri == null) return;
         SharedPreferences sp = getSharedPreferences(PREF, Context.MODE_PRIVATE);
         try {
+            JSONArray rawProviders = providers(sp);
+            JSONArray exportProviders = new JSONArray();
+            for (int i = 0; i < rawProviders.length(); i++) {
+                JSONObject p = rawProviders.optJSONObject(i);
+                if (p == null) continue;
+                JSONObject copy = new JSONObject(p.toString());
+                if (!exportIncludeKeys) copy.put("key", "");
+                exportProviders.put(copy);
+            }
             JSONObject all = new JSONObject();
-            all.put("providers", providers(sp));
+            all.put("providers", exportProviders);
             all.put("default", sp.getInt("default", 0));
             all.put("chips", new JSONArray(sp.getString("chips", "[]")));
             all.put("systemPrompt", sp.getString("system_prompt", ""));
             OutputStream os = getContentResolver().openOutputStream(uri);
             os.write(all.toString(2).getBytes("UTF-8"));
             os.close();
-            toast("已导出");
+            toast(exportIncludeKeys ? "已导出（含 API Key）" : "已导出（已隐藏 API Key）");
         } catch (Throwable t) {
             toast("导出失败: " + t.getMessage());
         }

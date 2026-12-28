@@ -93,12 +93,22 @@ public final class ChatLog {
      */
     public static synchronized void answerLatest(Context ctx, String user, String reply, String tag,
                                                 String reasoning) {
+        answerLatest(ctx, user, reply, tag, reasoning, "");
+    }
+
+    /**
+     * 回包后补答案，同时把思考过程（"r"）与当时的思考档位（"k"）一起落盘，
+     * 避免日后改供应商配置导致旧对话卡片上的思考标签漂移。
+     */
+    public static synchronized void answerLatest(Context ctx, String user, String reply, String tag,
+                                                String reasoning, String think) {
         if (ctx == null) return;
         if (!enabled(ctx)) return;
         String a = reply == null ? "" : reply.trim();
         if (a.length() == 0) a = "（模型没有返回内容）";
         String r = reasoning == null ? "" : reasoning.trim();
         if (r.length() > MAX_REASON) r = r.substring(0, MAX_REASON) + "…";
+        String k = think == null ? "" : think.trim();
         try {
             SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
             long pt = 0L;
@@ -120,6 +130,7 @@ public final class ChatLog {
                 if (!filled && e.optLong("t", 0L) == pt) {
                     e.put("a", a);
                     e.put("r", r);
+                    if (k.length() > 0) e.put("k", k);
                     if (pu.length() > 0) e.put("u", pu);
                     if (tag != null && tag.length() > 0) e.put("m", tag);
                     filled = true;
@@ -132,6 +143,7 @@ public final class ChatLog {
                 e.put("u", pu);
                 e.put("a", a);
                 e.put("r", r);
+                if (k.length() > 0) e.put("k", k);
                 e.put("m", tag == null ? "" : tag);
                 JSONArray o2 = new JSONArray();
                 o2.put(e);

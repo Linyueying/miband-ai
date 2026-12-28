@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -210,10 +211,15 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  /// 这条对话的思考深度：按模型名找回它当时的供应商配置（ChatEntry 里没有）。
+  /// 这条对话的思考深度：优先读落盘的思考档位（不随供应商改动漂移），
+  /// 旧记录没有该字段时再按模型名或供应商名兜底反查。
   String _thinkLabelOf(AppState? state, ChatEntry c) {
+    if (c.think.isNotEmpty) return c.thinkLabel;
     for (final p in state?.providers ?? const <Provider>[]) {
-      if (p.model.isNotEmpty && p.model == c.model) return p.thinkLabel;
+      if ((p.model.isNotEmpty && p.model == c.model) ||
+          (p.name.isNotEmpty && p.name == c.model)) {
+        return p.thinkLabel;
+      }
     }
     return '';
   }
@@ -272,6 +278,13 @@ class _ChatCard extends StatefulWidget {
 
 class _ChatCardState extends State<_ChatCard> {
   bool _open = false;
+
+  Future<void> _copy(String text, String toast) async {
+    final v = text.trim();
+    if (v.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: v));
+    Bridge.showToast(toast);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -339,6 +352,28 @@ class _ChatCardState extends State<_ChatCard> {
                   ),
                 ],
                 const Spacer(),
+                if (c.answer.trim().isNotEmpty)
+                  PressSurface(
+                    fill: const Color(0x00000000),
+                    shape: AppShape.none,
+                    ringStandsOff: true,
+                    onPressed: () => _copy(c.answer, '已复制回答'),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        6,
+                        4,
+                        c.hasReason ? 6 : 0,
+                        4,
+                      ),
+                      child: Text(
+                        '复制',
+                        style: AppTextStyle.caption1.of(context).copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
                 if (c.hasReason)
                   PressSurface(
                     fill: const Color(0x00000000),
@@ -409,6 +444,25 @@ class _ChatCardState extends State<_ChatCard> {
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
               ),
             ),
+            if (_open) ...[
+              const Spacer(),
+              PressSurface(
+                fill: const Color(0x00000000),
+                shape: AppShape.none,
+                ringStandsOff: true,
+                onPressed: () => _copy(c.reason, '已复制思考过程'),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 2, 0, 2),
+                  child: Text(
+                    '复制思考',
+                    style: AppTextStyle.caption2.of(context).copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
         AnimatedSize(

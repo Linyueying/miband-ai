@@ -6,6 +6,14 @@ import 'package:flutter/widgets.dart';
 
 import 'settings_page.dart';
 
+String thinkLabelOf(String think) => switch (think) {
+  'off' => '思考关',
+  'low' => '思考低',
+  'high' => '思考高',
+  'max' => '思考最高',
+  _ => '',
+};
+
 class Provider {
   const Provider({
     this.name = '',
@@ -43,13 +51,7 @@ class Provider {
     'think': think,
   };
 
-  String get thinkLabel => switch (think) {
-    'off' => '思考关',
-    'low' => '思考低',
-    'high' => '思考高',
-    'max' => '思考最高',
-    _ => '',
-  };
+  String get thinkLabel => thinkLabelOf(think);
 
   Provider copyWith({
     String? name,
@@ -103,6 +105,7 @@ class ChatEntry {
     this.answer = '',
     this.model = '',
     this.reason = '',
+    this.think = '',
   });
 
   final int time;
@@ -113,7 +116,12 @@ class ChatEntry {
   /// 模型的思考过程（reasoning_content）。只给手机端展开看，手环拿不到。
   final String reason;
 
+  /// 当时请求所用的思考档位（"k" 字段）；旧记录为空时再按供应商兜底反查。
+  final String think;
+
   bool get hasReason => reason.trim().isNotEmpty;
+
+  String get thinkLabel => thinkLabelOf(think);
 
   factory ChatEntry.fromJson(Map<String, dynamic> j) => ChatEntry(
     time: (j['t'] ?? 0) is int ? j['t'] as int : 0,
@@ -121,6 +129,7 @@ class ChatEntry {
     answer: j['a'] ?? '',
     model: j['m'] ?? '',
     reason: j['r'] ?? '',
+    think: j['k'] ?? '',
   );
 }
 

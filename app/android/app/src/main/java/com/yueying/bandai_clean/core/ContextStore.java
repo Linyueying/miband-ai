@@ -276,13 +276,14 @@ public final class ContextStore {
         }
     }
 
-    private static String safeKey(String sid) {
+    static String safeKey(String sid) {
+        if (sid == null) return "s0";
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < sid.length() && sb.length() < 48; i++) {
+        for (int i = 0; i < sid.length() && sb.length() < 40; i++) {
             char c = sid.charAt(i);
             sb.append(Character.isLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
         }
-        return sb.toString();
+        return sb.length() == 0 ? "s0" : sb.toString();
     }
 
     private ContextStore() {

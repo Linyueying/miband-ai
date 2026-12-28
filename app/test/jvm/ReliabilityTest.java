@@ -517,6 +517,36 @@ public class ReliabilityTest {
         eq("answerLatest 也不追加记录", chatsBefore, ChatLog.all(ctx).length());
         ChatLog.setEnabled(ctx, true);
 
+        System.out.println("⑲ 真实请求耗时与流量入账：ms/bytes 不再是 0");
+        ctx.getSharedPreferences("bandai_cfg", Context.MODE_PRIVATE).edit()
+                .remove("logs")
+                .remove("stat_total_bytes")
+                .apply();
+        setupProvider("v1", "high");
+        ChatProxy.handle(ctx, req("ctxStat", "rid-STAT1", "统计耗时与流量"));
+        ok("统计请求跑完", waitDone("rid-STAT1", 8000), "8 秒内没完成");
+        JSONArray statLogs = RequestLog.logs(ctx);
+        JSONObject lastLog = statLogs.length() > 0 ? statLogs.optJSONObject(0) : null;
+        ok("明细记了真实 URL", lastLog != null && lastLog.optString("url", "").contains("127.0.0.1"),
+                String.valueOf(lastLog));
+        ok("明细记了非零流量 bytes", lastLog != null && lastLog.optInt("bytes", 0) > 0,
+                String.valueOf(lastLog));
+        ok("累计流量 > 0", RequestLog.totalBytes(ctx) > 0, "bytes=" + RequestLog.totalBytes(ctx));
+
+        System.out.println("⑳ ChatLog 落盘当时的思考档位 k：不随供应商改动漂移");
+        JSONArray chats20 = ChatLog.all(ctx);
+        JSONObject latestChat = chats20.length() > 0 ? chats20.optJSONObject(0) : null;
+        eq("最新对话记录了当时的思考档位 high", "high", latestChat == null ? "" : latestChat.optString("k", ""));
+
+        System.out.println("㉑ 超长 session ID：ChatProxy 与 ContextStore.clearSession 命中同一个 key");
+        ContextStore.clearAll(ctx);
+        String longSid = "s1234567890123456789012345678901234567890-tail-extra";
+        ChatProxy.handle(ctx, req(longSid, "rid-LONG1", "超长会话测试"));
+        ok("超长会话跑完", waitDone("rid-LONG1", 8000), "8 秒内没完成");
+        eq("写入后会话数为 1", 1, ContextStore.sessionCount(ctx));
+        ContextStore.clearSession(ctx, longSid);
+        eq("clearSession 后会话数归 0", 0, ContextStore.sessionCount(ctx));
+
         System.out.println();
         System.out.println("结果：通过 " + pass + " 条，失败 " + fail + " 条");
         server.stop(0);

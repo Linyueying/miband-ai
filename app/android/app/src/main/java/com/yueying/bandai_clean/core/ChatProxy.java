@@ -161,7 +161,9 @@ public final class ChatProxy {
             return err(rid, 0, "组装请求失败: " + t);
         }
 
+        long reqStart = System.currentTimeMillis();
         Hit hit = fetch(ctx, url, key, body);
+        int totalBytes = hit.bytes;
 
         // 400 降级：请求里带了思考字段、网关却不认这个字段（400 = 请求被拒、没有推理也就没有计费），
         // 去掉 thinking / reasoning_effort 重新组包，重试一次。成功就正常回话。
@@ -174,21 +176,23 @@ public final class ChatProxy {
                 plain.remove("reasoning_effort");
                 note(ctx, "网关不认思考参数，已去掉后重试");
                 hit = fetch(ctx, url, key, plain.toString());
+                totalBytes += hit.bytes;
             } catch (Throwable ignored) {
                 // 组包失败就保留第一次的 400，按原样报错
             }
         }
+        long elapsedMs = Math.max(0L, System.currentTimeMillis() - reqStart);
 
         if (hit.code >= 400 || hit.raw == null) {
             String msg = hit.err != null ? hit.err : shortOf(hit.raw, 160);
-            RequestLog.record(ctx, "v2:" + (hit.code > 0 ? String.valueOf(hit.code) : "err"), hit.code);
+            RequestLog.record(ctx, url, hit.code, elapsedMs, totalBytes);
             failLog(ctx, text, provider, hit.code, msg);
             return err(rid, hit.code, msg);
         }
 
         String content = extract(hit.raw);
         String reasoning = extractReasoning(hit.raw);
-        RequestLog.record(ctx, "v2:" + hit.code, hit.code);
+        RequestLog.record(ctx, url, hit.code, elapsedMs, totalBytes);
         if (content == null || content.trim().length() == 0) {
             failLog(ctx, text, provider, hit.code, "回包没有正文");
             return err(rid, hit.code, "回包没有正文");
@@ -197,7 +201,7 @@ public final class ChatProxy {
 
         saveHistory(ctx, session, text, content);
         ChatLog.addQuestion(ctx, text, provider);
-        ChatLog.answerLatest(ctx, text, content, provider, reasoning);
+        ChatLog.answerLatest(ctx, text, content, provider, reasoning, think);
 
         try {
             JSONObject out = new JSONObject();
@@ -235,6 +239,7 @@ public final class ChatProxy {
         int code;
         String raw;
         String err;
+        int bytes;
         /** 失败发生在哪一段：connect（请求还没发出去，重试安全）/ read（可能已经计费，不重试）。 */
         String phase = "connect";
     }
@@ -246,13 +251,15 @@ public final class ChatProxy {
      */
     private static Hit fetch(Context ctx, String url, String key, String body) {
         Hit last = null;
+        int totalBytes = 0;
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             if (attempt > 0) {
                 sleep(attempt == 1 ? 1500 : 3500);
                 note(ctx, "↻ 网络不好，重试第 " + attempt + " 次");
             }
-            long t0 = System.currentTimeMillis();
             Hit h = once(url, key, body);
+            totalBytes += h.bytes;
+            h.bytes = totalBytes;
             if (h.raw != null && h.code > 0 && h.code < 400) return h;
             boolean retry = (h.code == 0 && "connect".equals(h.phase)) || h.code == 429 || h.code == 502
                     || h.code == 503 || h.code == 504;
@@ -275,14 +282,17 @@ public final class ChatProxy {
             if (key.length() > 0) conn.setRequestProperty("Authorization", "Bearer " + key);
             conn.setRequestProperty("Connection", "close");
             conn.connect();
+            byte[] reqBytes = body.getBytes(UTF8);
             OutputStream os = conn.getOutputStream();
-            os.write(body.getBytes(UTF8));
+            os.write(reqBytes);
             os.flush();
             os.close();
+            h.bytes += reqBytes.length;
             h.phase = "read";
             h.code = conn.getResponseCode();
             InputStream is = h.code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             h.raw = read(is);
+            if (h.raw != null && h.raw.length() > 0) h.bytes += h.raw.getBytes(UTF8).length;
             if (h.code >= 400 && (h.raw == null || h.raw.length() == 0)) h.err = "HTTP " + h.code;
         } catch (UnknownHostException e) {
             h.err = "网络不可用（域名解析失败）";
@@ -525,12 +535,7 @@ public final class ChatProxy {
     }
 
     private static String safeKey(String sid) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < sid.length() && sb.length() < 40; i++) {
-            char c = sid.charAt(i);
-            sb.append(Character.isLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
-        }
-        return sb.length() == 0 ? "s0" : sb.toString();
+        return ContextStore.safeKey(sid);
     }
 
     /** 旧手环（没有 rid）的兼容去重：4 秒一个桶，同内容同会话只算一次。 */

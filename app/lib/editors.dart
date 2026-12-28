@@ -402,6 +402,9 @@ Future<void> showChipEditor(BuildContext context, int index, String text) {
             onPressed: () {
               final v = controller.text.trim();
               if (v.isEmpty) {
+                if (index >= 0) {
+                  Bridge.call('saveChip', {'index': index, 'text': ''});
+                }
                 Navigator.of(sheetContext).pop();
                 return;
               }
@@ -409,6 +412,48 @@ Future<void> showChipEditor(BuildContext context, int index, String text) {
               Navigator.of(sheetContext).pop();
             },
           ),
+        ),
+        if (index >= 0) ...[
+          const SizedBox(height: 6),
+          ActionRow(
+            label: '删除这条短语',
+            destructive: true,
+            small: true,
+            onTap: () {
+              Bridge.call('saveChip', {'index': index, 'text': ''});
+              Navigator.of(sheetContext).pop();
+            },
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+/// 导出配置：支持脱敏（隐藏 API Key）或完整备份。
+Future<void> showExportSheet(BuildContext context) {
+  return showFormSheet<void>(
+    context: context,
+    builder: (sheetContext) => _SheetBox(
+      title: '导出配置',
+      children: [
+        ValueRow(
+          label: '隐藏 API Key 导出',
+          subtitle: '清空所有供应商的 Key，适合分享或排查问题',
+          showChevron: false,
+          onTap: () {
+            Navigator.of(sheetContext).pop();
+            Bridge.call('exportConfig', {'includeKeys': false});
+          },
+        ),
+        ValueRow(
+          label: '完整导出（含 API Key）',
+          subtitle: '保留全部 Key，仅用于个人换机备份',
+          showChevron: false,
+          onTap: () {
+            Navigator.of(sheetContext).pop();
+            Bridge.call('exportConfig', {'includeKeys': true});
+          },
         ),
       ],
     ),

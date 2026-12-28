@@ -299,8 +299,22 @@ class SettingsPage extends StatelessWidget {
           ValueRow(
             label: chips[i],
             onTap: () => showChipEditor(context, i, chips[i]),
-            value: '删除',
-            valueColor: context.colorScheme.error,
+            trailing: PressSurface(
+              fill: const Color(0x00000000),
+              shape: AppShape.none,
+              ringStandsOff: true,
+              onPressed: () => Bridge.call('saveChip', {'index': i, 'text': ''}),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Text(
+                  '删除',
+                  style: AppTextStyle.body.of(context).copyWith(
+                    color: context.colorScheme.error,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
             showChevron: false,
           ),
         ActionRow(
@@ -432,7 +446,7 @@ class SettingsPage extends StatelessWidget {
         ),
         ValueRow(
           label: '导出配置',
-          onTap: () => Bridge.call('exportConfig'),
+          onTap: () => showExportSheet(context),
         ),
       ],
     );
