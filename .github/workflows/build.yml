@@ -52,6 +52,9 @@ jobs:
             printf '%s\n' "$RPK_CERT_PEM" > "$RUNNER_TEMP/certificate.pem"
             printf '%s\n' "$RPK_KEY_PEM"  > "$RUNNER_TEMP/private.pem"
             echo "artifact_suffix=signed" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "::error::正式发布缺少手环签名材料"
+            exit 1
           else
             echo "::warning::未配置 RPK_CERT_PEM / RPK_KEY_PEM，改用临时自签证书（仅作编译自测）。"
             openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
@@ -87,13 +90,23 @@ jobs:
           for f in dist/*.rpk; do mv "$f" "${f%.rpk}-${{ env.artifact_suffix }}.rpk"; done
           ls -lh dist/*.rpk
           python3 - <<'PY'
-          import json, zipfile, glob
-          f = sorted(glob.glob('dist/*.rpk'))[-1]
-          m = json.loads(zipfile.ZipFile(f).read('manifest.json'))
-          print("package=%s version=%s(%s)" % (m['package'], m['versionName'], m['versionCode']))
-          signed = b'RPK Sig Block 42' in open(f, 'rb').read()
-          print("rpk signed:", signed)
-          assert signed, "RPK 未正确写入签名块"
+          import json, ssl, zipfile
+          from pathlib import Path
+          [f] = Path("dist").glob("*.rpk")
+          with zipfile.ZipFile(f) as z:
+              m = json.loads(z.read("manifest.json"))
+              end = z.start_dir
+          expected = json.loads(Path("src/manifest.json").read_text())
+          assert all(m[k] == expected[k] for k in ("package", "versionName", "versionCode"))
+          print("package=%s version=%s(%s)" % (m["package"], m["versionName"], m["versionCode"]))
+          # Check the configured public DER certificate inside the actual signing block.
+          rpk = f.read_bytes()
+          assert rpk[end-16:end] == b"RPK Sig Block 42", "RPK 未正确写入签名块"
+          size = int.from_bytes(rpk[end-24:end-16], "little")
+          start = end - size - 8
+          assert 0 <= start < end-24 and rpk[start:start+8] == rpk[end-24:end-16]
+          cert = ssl.PEM_cert_to_DER_cert(Path("sign/release/certificate.pem").read_text())
+          assert cert in rpk[start+8:end-24], "RPK 签名块缺少已配置证书"
           PY
         working-directory: watch
 
@@ -172,6 +185,10 @@ jobs:
           RPK_CERT_PEM: ${{ secrets.RPK_CERT_PEM }}
         run: |
           if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              echo "::error::正式发布缺少 APK 签名材料"
+              exit 1
+            fi
             echo "::warning::未配置 BANDAI_KEYSTORE_B64 / BANDAI_KEYSTORE_PASS，release APK 将不签名（仅作编译验证）。"
             echo "apk_suffix=unsigned" >> "$GITHUB_ENV"
             exit 0
@@ -196,20 +213,26 @@ jobs:
               exit 1
             fi
             echo "✓ 双端证书指纹校验一致"
+            echo "apk_signer_sha256=$PEM_FP" >> "$GITHUB_ENV"
+          else
+            echo "::error::无法核对正式签名：缺少手环公钥证书 RPK_CERT_PEM"
+            exit 1
           fi
 
       - name: 构建 APK
         run: |
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --split-per-abi
         working-directory: app
 
-      - name: 整理产物
+      - name: 核对并整理三个独立 APK
         run: |
-          mkdir -p app/dist
-          APK_SRC="$(ls app/build/app/outputs/flutter-apk/app-release*.apk | head -n 1)"
-          cp "$APK_SRC" "app/dist/bandai-android-${{ env.apk_suffix }}.apk"
-          ls -lh app/dist/
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          echo "APK verification Build Tools: $(basename "$build_tools")"
+          python3 tools/test-stage-split-apks.py
+          mode=(--unsigned-ci)
+          if [[ "$apk_suffix" == signed ]]; then mode=(--signer-sha256 "$apk_signer_sha256"); fi
+          python3 tools/stage-split-apks.py app/build/app/outputs/flutter-apk app/dist "$build_tools" "${mode[@]}"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -241,18 +264,26 @@ jobs:
           ls -lh dist/
           python3 - <<'PY'
           import json, re
+          from pathlib import Path
           watch = json.load(open('watch/src/manifest.json'))
+          expected = {f"{watch['package']}.release.{watch['versionName']}-signed.rpk"}
+          expected.update(f"bandai-android-{abi}-signed.apk" for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"))
+          assets = list(Path('dist').iterdir())
+          if {p.name for p in assets} != expected or not all(p.is_file() and p.stat().st_size for p in assets):
+              raise SystemExit("Release 需要三个正式签名的独立 APK 和一个正式签名的 RPK")
           pubspec = open('app/pubspec.yaml').read()
           phone = re.search(r'^version:\s*(\S+)', pubspec, re.M).group(1)
           notes = f"""BandAI 手环端 v{watch['versionName']} · Android v{phone}
 
           - 手环端 RPK：{watch['versionName']}（versionCode {watch['versionCode']}）
-          - 手机端 APK：{phone}
+          - 手机端 APK：{phone}，按手机架构选一个安装，不再提供通用包。
           - 包名：`{watch['package']}`（双端一致）
 
           ## 安装
 
-          手机端：安装 APK 后在设置里添加供应商（Base URL / API Key / 模型），
+          手机端：64 位 ARM 安卓系统选 arm64-v8a，32 位 ARM 安卓系统选 armeabi-v7a，
+          x86_64 系统或模拟器选 x86_64。不确定时查看 `adb shell getprop ro.product.cpu.abilist` 的第一项。
+          安装对应的 APK 后在设置里添加供应商（Base URL / API Key / 模型），
           API Key 只存在手机端（Keystore 加密落盘），不下发手环。
 
           手环端：
@@ -277,6 +308,8 @@ jobs:
           name: BandAI ${{ github.ref_name }}
           body_path: release-notes.md
           files: |
-            dist/*.rpk
-            dist/*.apk
+            dist/*.release.*-signed.rpk
+            dist/bandai-android-arm64-v8a-signed.apk
+            dist/bandai-android-armeabi-v7a-signed.apk
+            dist/bandai-android-x86_64-signed.apk
           fail_on_unmatched_files: true
