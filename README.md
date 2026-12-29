@@ -1,12 +1,12 @@
 # BandAI · 小米手环助手
 
-**[下载手机端 v3.2.3（APK）](https://github.com/Linyueying/miband-ai/releases/download/v2.3.1/bandai-android-signed.apk)**
+**[下载手机端 v0.1.0（APK）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.0/bandai-android-signed.apk)**
 
-**[下载手环端 v2.3.1（RPK）](https://github.com/Linyueying/miband-ai/releases/download/v2.3.1/com.yueying.mibandai.release.2.3.1-signed.rpk)**
+**[下载手环端 v0.1.0（RPK）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.0/com.yueying.mibandai.release.0.1.0-signed.rpk)**
 
 首次使用请安装两端，签名证书已核对一致。
 
-[版本说明与校验值](https://github.com/Linyueying/miband-ai/releases/tag/v2.3.1) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
+[版本说明与校验值](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.0) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
 
 在小米手环上提问和追问，Android 手机负责调用 AI 模型。手环无需单独联网。
 
