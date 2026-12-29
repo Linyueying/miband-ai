@@ -1,7 +1,7 @@
 name: bandai_clean
 description: "BandAI 独立版：Flutter Material 3 界面 + 自建 v2 链路（不注入宿主 APK）"
 publish_to: 'none'
-version: 0.1.0+115
+version: 0.1.1+116
 
 environment:
   sdk: ^3.13.7
