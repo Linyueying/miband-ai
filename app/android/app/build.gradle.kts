@@ -42,8 +42,8 @@ android {
         applicationId = "com.yueying.mibandai"
         minSdk = 26
         targetSdk = 33
-        versionCode = 116
-        versionName = "0.1.1"
+        versionCode = 117
+        versionName = "0.1.2"
     }
 
     signingConfigs {
