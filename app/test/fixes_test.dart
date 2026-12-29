@@ -4,7 +4,9 @@ import 'package:bandai_clean/bridge.dart';
 import 'package:bandai_clean/home_page.dart';
 import 'package:bandai_clean/i18n.dart';
 import 'package:bandai_clean/kit.dart';
+import 'package:bandai_clean/main.dart' show BandAiApp;
 import 'package:bandai_clean/settings_page.dart';
+import 'package:bandai_clean/shell.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,6 +68,103 @@ const _baseState = '''
 ''';
 
 void main() {
+  testWidgets('设置页避开挖孔和手势区，底部导航不遮挡最后一项', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.viewPadding = const FakeViewPadding(top: 48, bottom: 32);
+    tester.view.padding = tester.view.viewPadding;
+    addTearDown(tester.view.reset);
+    Bridge.state.value = const AppState(build: 'test');
+
+    await tester.pumpWidget(const BandAiApp(home: AppShell(initialIndex: 1)));
+    await tester.pumpAndSettle();
+    final bar = find.byType(AppBar);
+    final title = find.descendant(of: bar, matching: find.text('设置'));
+    expect(tester.getTopLeft(title).dy, greaterThanOrEqualTo(48));
+    expect(
+      tester.getTopLeft(find.text('模型与对话')).dy,
+      greaterThan(tester.getBottomLeft(title).dy),
+    );
+    final style = tester.widget<AppBar>(bar).systemOverlayStyle!;
+    expect(style.statusBarColor, const Color(0x00000000));
+    expect(style.statusBarIconBrightness, Brightness.dark);
+    expect(style.systemStatusBarContrastEnforced, false);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -1500));
+    await tester.pumpAndSettle();
+    final dock = find.byType(NavigationDock);
+    expect(
+      tester.getBottomLeft(find.text('构建版本 test')).dy,
+      lessThan(tester.getTopLeft(dock).dy),
+    );
+    expect(tester.getBottomLeft(find.text('对话')).dy, lessThanOrEqualTo(748));
+  });
+
+  testWidgets('设置整行切换，清理数据需要确认，取消不清空', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel('bandai/ui');
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Bridge.state.value = const AppState(ctxSessions: 2, ctxTurns: 4);
+    await tester.pumpWidget(_app(const SettingsPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('清空全部上下文'), findsNothing);
+    for (final entry in const {
+      '多轮上下文': 'toggleContext',
+      '后台常驻': 'toggleAutoListen',
+      '记录最近对话': 'toggleChatLog',
+    }.entries) {
+      await tester.ensureVisible(find.text(entry.key));
+      await tester.tap(find.text(entry.key));
+      await tester.pumpAndSettle();
+      expect(calls.single.method, entry.value);
+      expect(calls.single.arguments, {'enabled': false});
+      calls.clear();
+    }
+    await tester.scrollUntilVisible(find.text('清理对话数据'), 300);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清理对话数据'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空最近对话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+    await tester.tap(find.text('清空全部上下文'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(calls.single.method, 'clearContext');
+  });
+
+  testWidgets('供应商详情与设置摘要同步更新', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    Bridge.state.value = const AppState();
+    await tester.pumpWidget(_app(const SettingsPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('+ 添加供应商'), findsNothing);
+    await tester.tap(find.text('供应商'));
+    await tester.pumpAndSettle();
+    expect(find.text('+ 添加供应商'), findsOneWidget);
+    Bridge.state.value = AppState.fromJson(jsonDecode(_baseState));
+    await tester.pumpAndSettle();
+    expect(find.text('使用中'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('DeepSeek · deepseek-chat'), findsOneWidget);
+  });
+
   testWidgets('快捷短语：行末删除按钮与编辑器内删除都调用 saveChip 清空', (tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
@@ -88,7 +187,7 @@ void main() {
     await tester.pumpWidget(_app(const SettingsPage()));
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(find.text('讲个笑话'), 300);
+    await tester.tap(find.text('快捷短语'));
     await tester.pumpAndSettle();
 
     // 1. 直接点第一条右侧的「删除」

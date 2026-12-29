@@ -121,7 +121,7 @@ class HomePage extends StatelessWidget {
                     fill: const Color(0x00000000),
                     shape: AppShape.none,
                     ringStandsOff: true,
-                    onPressed: () => _confirmClearChat(context),
+                    onPressed: () => confirmClearChat(context),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -222,37 +222,6 @@ class HomePage extends StatelessWidget {
       }
     }
     return '';
-  }
-
-  Future<void> _confirmClearChat(BuildContext context) async {
-    final scheme = context.colorScheme;
-    final ok = await showFloatingDialog<bool>(
-      context: context,
-      child: AlertDialog(
-        title: '清空最近对话',
-        destructive: true,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-          child: Text(
-            '只删手机端这份记录（最多 30 条），手环和上下文不受影响。',
-            style: AppTextStyle.subheadline.of(
-              context,
-            ).copyWith(color: scheme.onSurfaceVariant, height: 1.5),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('清空'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) await Bridge.call('clearChat');
   }
 }
 

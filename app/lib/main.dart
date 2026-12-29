@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
@@ -9,9 +10,10 @@ import 'style.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Bridge.attach(navigatorKey);
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   runApp(const BandAiApp());
 }
 
@@ -62,7 +64,10 @@ class BandAiApp extends StatelessWidget {
         return ViewScope(
           size: size,
           isMobile: size.width < 600,
-          child: ToastHost(child: child!),
+          child: AnnotatedRegion<SystemUiOverlayStyle>(
+            value: systemBars,
+            child: ToastHost(child: child!),
+          ),
         );
       },
       home: home ?? const AppShell(),

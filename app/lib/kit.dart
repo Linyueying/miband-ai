@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -17,11 +18,21 @@ import 'style.dart';
 /// glass 不走比例，直接返回 palette 里写死的 #F6FAFF。
 Color pageCanvasOf(ColorScheme scheme) => uiStylePreset.canvasOf(scheme);
 
-/// 滚动内容底部给 dock 让出的留白：dock 高度 + 底边距（[NavigationDock.insetOf]）
-/// 再加 24 的呼吸。任务要求「至少 insetOf + 12」，这里取 +24，滚到底时最后一行
-/// 离 dock 还留着 24dp，不会被压住。
-double dockClearanceOf(BuildContext context) =>
-    NavigationDock.insetOf(context) + 24;
+// Prism 的 AppBar 自带系统栏标注，须与整页的标注一致。
+const systemBars = SystemUiOverlayStyle(
+  statusBarColor: Color(0x00000000),
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
+  systemStatusBarContrastEnforced: false,
+  systemNavigationBarColor: Color(0x00000000),
+  systemNavigationBarDividerColor: Color(0x00000000),
+  systemNavigationBarIconBrightness: Brightness.dark,
+  systemNavigationBarContrastEnforced: false,
+);
+
+double dockClearanceOf(BuildContext context, {double spacing = 24}) =>
+    (DockSlot.maybeOf(context)?.inset ?? MediaQuery.paddingOf(context).bottom) +
+    spacing;
 
 /// 卡片形状：glass 给 1px 浅蓝描边（白卡靠它从画布上分出来），A/B 不描边。
 OutlinedBorder cardShapeOf(double radius) {
@@ -138,6 +149,7 @@ class _PrismPageState extends State<PrismPage> {
         // 常驻玻璃底（B/C）用主色 8%；A 跟画布同色，滚起来才浮出。
         backgroundColor: preset.barOf(context.colorScheme),
         builder: (context) => AppBar(
+          systemOverlayStyle: systemBars,
           leading: widget.leading ??
               (canPop
                   ? IconButton(
@@ -601,4 +613,47 @@ class _ToastHostState extends State<ToastHost> {
       ],
     );
   }
+}
+
+Future<void> confirmClearChat(BuildContext context) => confirmClear(
+  context,
+  '清空最近对话',
+  '只删手机端这份记录（最多 30 条），手环和上下文不受影响。',
+  'clearChat',
+);
+
+Future<void> confirmClear(
+  BuildContext context,
+  String title,
+  String message,
+  String method,
+) async {
+  final scheme = context.colorScheme;
+  final ok = await showFloatingDialog<bool>(
+    context: context,
+    child: AlertDialog(
+      title: title,
+      destructive: true,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('清空'),
+        ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+        child: Text(
+          message,
+          style: AppTextStyle.subheadline
+              .of(context)
+              .copyWith(color: scheme.onSurfaceVariant, height: 1.5),
+        ),
+      ),
+    ),
+  );
+  if (ok == true) await Bridge.call(method);
 }
