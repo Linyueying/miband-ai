@@ -34,8 +34,10 @@
 
     <!-- 正在输入的内容：独立的草稿区，不再塞进 #list（塞进列表里就会跟着列表一起滚到键盘下面去）。
          只在键盘打开、有内容时渲染；最多 3 行，超了只在这个框里自己滚，#list 一根手指都不碰。 -->
-    <scroll class="draftbox" scroll-y="true" scroll-top="{{draftTop}}" if="{{kb && !chipsOpen && draftOpen}}">
-      <text class="msg me" style="height: {{$item.h}}px; margin-top: {{$item.mt}}px;" for="{{draftList}}">{{$item.line}}</text>
+    <scroll class="draftbox" scroll-y="true" scroll-x="{{false}}" scroll-top="{{draftTop}}" if="{{kb && !chipsOpen && draftOpen}}">
+      <div class="draft-content">
+        <text class="msg me draft-block" style="height: {{$item.h}}px;" for="{{draftList}}">{{$item.line}}</text>
+      </div>
     </scroll>
 
     <div class="chipfull" if="{{chipsOpen}}">
@@ -81,10 +83,17 @@ import { hello, chatReq, clearCtx, pong, normalize, readRes, readHello, readAck,
 // ---------- 折行：212 设计宽、左右各 14 内边距，正文 184px；15px 汉字一行 12 个 ----------
 const LINE_W = 168   // 保守折行：184px 正文区里 15px 汉字最多 12 个，留 16px 余量按 11 个字算（宁可提前换行也不能溢出）
 const LINE_H = 20
+const DRAFT_LINES = 3   // 草稿区高 64px，扣掉上下各 2px 后容纳三行
 const BLOCK_LINES = 12   // 一块最多几行：单节点写太长时 Vela 只画到节点高度附近，超出部分看不到
 const BLOCK_PAD = 4      // 每块多给 4px 余量，折行/行距的小误差只落在一块内
-// 折行规则本体（chWidth / 标点禁则 / wrapText）搬到了 ../../common/proto.js：
-// 只有挪成纯函数才能单测「草稿拆成几块、每块多高」，规则一行都没改。
+
+// 草稿块严格按行高排版，连续宽字母不能按平均半角宽度估算，否则会在块内二次折行。
+function draftCharWidth (c) {
+  if (c === ' ' || c === ':') return 5
+  if (c.charCodeAt(0) > 127 || 'MWmw@%'.indexOf(c) >= 0) return 15
+  if (c >= 'A' && c <= 'Z') return 12
+  return 10
+}
 
 // ---------- 稳定性参数 ----------
 const ACK_WAIT = 6000         // 发出去 6 秒没收到 chat_ack 就当没送到，重发同一个 rid
@@ -403,6 +412,7 @@ export default {
     if (this.kb) { this.kb = false; return }
     this.kb = true
     this.chipsOpen = false
+    if (this.draftOpen) this.toDraftBottom()
   },
   closeKb () { this.kb = false },
   useChip (w) {
@@ -536,7 +546,7 @@ export default {
     this.thinking = false
   },
 
-  // 折行 + 分块：草稿和正式消息共用一套块结构（实现在 proto.js draftBlocks，可单测）
+  // 正式消息按 12 行分块，草稿每块最多一个视口，块间不留空隙。
   blocksOf (line) {
     return draftBlocks(line, { lineW: LINE_W, lineH: LINE_H, pad: BLOCK_PAD, maxLines: BLOCK_LINES })
   },
@@ -551,7 +561,9 @@ export default {
       this.draftTop = 0
       return
     }
-    this.draftList = this.blocksOf('用户: ' + t)
+    this.draftList = draftBlocks('用户: ' + t, {
+      lineW: LINE_W, lineH: LINE_H, pad: 0, maxLines: DRAFT_LINES, measure: draftCharWidth
+    })
     this.draftOpen = true
     this.toDraftBottom()
   },
@@ -728,9 +740,20 @@ export default {
 .draftbox {
   width: 212px;
   max-height: 64px;
-  padding: 0px 14px 2px 14px;
+  padding: 2px 14px;
   flex-direction: column;
+  flex-shrink: 0;
   background-color: #10211f;
+}
+/* 滚动区只容纳一个固定宽度的纵列，超过视口时继续向下排。 */
+.draft-content {
+  width: 184px;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+.draft-block {
+  flex-shrink: 0;
 }
 .chipfull {
   width: 212px;

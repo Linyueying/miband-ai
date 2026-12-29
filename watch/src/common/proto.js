@@ -121,7 +121,8 @@ function isHalf (c) {
   return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
 }
 
-export function wrapText (text, lineW) {
+export function wrapText (text, lineW, measure) {
+  const widthOf = measure || chWidth
   const limit = lineW === undefined ? LINE_W : lineW
   const src = String(text == null ? '' : text)
   const out = []
@@ -131,14 +132,14 @@ export function wrapText (text, lineW) {
   for (let i = 0; i < src.length; i++) {
     const c = src[i]
     if (c === '\n') { flush(); continue }
-    const cw = chWidth(c)
+    const cw = widthOf(c)
     if (w + cw > limit && cur.length > 0) {
       if (NO_HEAD.indexOf(c) >= 0 && cur.length > 1) {
         const moved = cur[cur.length - 1]
         cur = cur.slice(0, cur.length - 1)
         flush()
         cur = moved + c
-        w = chWidth(moved) + cw
+        w = widthOf(moved) + cw
         continue
       }
       if (isHalf(c) && cur.length > 1) {
@@ -148,7 +149,7 @@ export function wrapText (text, lineW) {
           cur = cur.slice(0, sp)
           flush()
           cur = rest + c
-          for (let k = 0; k < cur.length; k++) w += chWidth(cur[k])
+          for (let k = 0; k < cur.length; k++) w += widthOf(cur[k])
           continue
         }
       }
@@ -168,7 +169,7 @@ export function wrapText (text, lineW) {
 //   - 每块最多 maxLines 行（单节点太高 Vela 不画）
 //   - 块高 = 行数 × lineH + pad（块内自带的折行余量）
 //   - 只有第一块带 margin-top: 6（和原来 blocksOf 完全一致）
-// opts = { lineW, lineH, pad, maxLines }，缺省就是页面在用的 168 / 20 / 4 / 12
+// opts = { lineW, lineH, pad, maxLines, measure }，默认按正式消息排版。
 export function draftBlocks (text, opts) {
   const o = opts || {}
   const lineW = o.lineW === undefined ? LINE_W : o.lineW
@@ -177,7 +178,7 @@ export function draftBlocks (text, opts) {
   const maxLines = o.maxLines === undefined ? BLOCK_LINES : o.maxLines
   const src = String(text == null ? '' : text)
   if (!src) return []
-  const rows = wrapText(src, lineW)
+  const rows = wrapText(src, lineW, o.measure)
   const out = []
   for (let i = 0; i < rows.length; i += maxLines) {
     const part = rows.slice(i, i + maxLines)

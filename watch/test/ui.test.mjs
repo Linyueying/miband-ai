@@ -20,6 +20,42 @@ function loadUx (path) {
 
 const { ux, instance: chat } = loadUx('pages/index/index.ux')
 const { instance: button } = loadUx('components/BandButton.ux')
+
+// 走页面实际的输入路径，防止草稿误用正式消息的 12 行分块。
+const { instance: editor } = loadUx('pages/index/index.ux')
+editor.openKb()
+editor.scrollTop = 73
+const longText = '一二三四五六七八九十'.repeat(5)
+for (const c of longText) {
+  editor.onComplete({ detail: { content: c } })
+  const rows = protocol.wrapText('用户: ' + editor.input)
+  assert.equal(editor.draftList.map(b => b.line).join('\n'), rows.join('\n'))
+  assert.ok(editor.draftList.every(b => b.h <= 60), '草稿块不能超过三行视口')
+  assert.equal(editor.scrollTop, 73)
+}
+assert.equal(protocol.wrapText('用户: ' + longText).length, 5)
+assert.ok(editor.draftTop > 0)
+for (let i = 0; i < 20; i++) editor.onDelete()
+assert.equal(editor.draftList.length, 1)
+assert.equal(editor.draftList[0].line.replace(/\n/g, ''), '用户: ' + longText.slice(0, 30))
+editor.useChip('问'.repeat(469) + '尾')
+assert.equal(editor.input.length, 500)
+assert.ok(editor.draftList.at(-1).line.endsWith('尾'))
+assert.equal(editor.scrollTop, 73)
+editor.openKb()
+const previousTop = editor.draftTop
+editor.openKb()
+assert.notEqual(editor.draftTop, previousTop)
+assert.equal(editor.blocksOf(longText).length, 1)
+
+const { instance: mixed } = loadUx('pages/index/index.ux')
+const wide = '测试' + 'Wm'.repeat(25) + '结束'
+mixed.useChip(wide)
+const lines = mixed.draftList.flatMap(b => b.line.split('\n'))
+assert.equal(mixed.input, wide)
+assert.equal(lines.join('').replace(/^用户: */, ''), wide)
+assert.ok(lines.every(line => line.length * 15 <= 184))
+
 const frames = []
 chat.conn = { send: ({ data }) => frames.push(data) }
 chat.session = 'ui'
