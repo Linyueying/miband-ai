@@ -1,99 +1,66 @@
-import 'package:flutter/material.dart' as m;
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/icons/icons.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'bridge.dart';
-import 'glyphs.dart';
 import 'kit.dart';
-import 'main_tab_body.dart';
 import 'settings_page.dart';
-import 'style.dart';
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return PrismPage(
-      title: 'BandAI',
-      actions: [
-        ValueListenableBuilder<AppState?>(
-          valueListenable: Bridge.state,
-          builder: (context, state, _) => Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: Text(
-              state == null ? '' : '今日请求 ${state.today} 次',
-              style: AppTextStyle.footnote
-                  .of(context)
-                  .copyWith(color: context.colorScheme.onSurfaceVariant),
-            ),
-          ),
-        ),
-        if (!uiStylePreset.dock)
-          IconButton(
-            tooltip: '设置',
-            onPressed: () => Navigator.of(
-              context,
-            ).push(CardPageRoute<void>(builder: (_) => const SettingsPage())),
-            icon: const GlyphIcon(AppGlyphs.settings),
-          ),
-      ],
-      body: MainTabBody(
-        child: ValueListenableBuilder<AppState?>(
-          valueListenable: Bridge.state,
-          builder: (context, state, _) {
-            if (state == null) {
-              return const Center(child: m.CircularProgressIndicator());
-            }
-            final theme = m.Theme.of(context);
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+    return ValueListenableBuilder<AppState?>(
+      valueListenable: Bridge.state,
+      builder: (context, state, _) {
+        if (state == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final theme = Theme.of(context);
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          children: [
+            _ConnectionCard(state: state),
+            const SizedBox(height: 12),
+            Row(
               children: [
-                _ConnectionCard(state: state),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text('最近对话', style: theme.textTheme.titleMedium),
-                      ),
-                    ),
-                    if (state.chats.isNotEmpty)
-                      m.TextButton(
-                        onPressed: () => confirmClearChat(context),
-                        child: const Text('清空'),
-                      ),
-                  ],
-                ),
-                if (!state.chatLogEnabled || state.chats.isEmpty)
-                  Padding(
-                    padding: EdgeInsets.symmetric(
-                      vertical: state.chats.isEmpty ? 40 : 8,
-                    ),
-                    child: Text(
-                      !state.chatLogEnabled
-                          ? '记录已关闭，可在设置中开启「记录最近对话」'
-                          : '在手环上提问后，对话会显示在这里',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text('最近对话', style: theme.textTheme.titleMedium),
                   ),
-                for (final chat in state.chats)
-                  _ChatCard(
-                    key: ValueKey((chat.time, chat.question)),
-                    entry: chat,
-                    thinkLabel: _thinkLabelOf(state, chat),
+                ),
+                if (state.chats.isNotEmpty)
+                  TextButton(
+                    onPressed: () => confirmClearChat(context),
+                    child: const Text('清空'),
                   ),
               ],
-            );
-          },
-        ),
-      ),
+            ),
+            if (!state.chatLogEnabled || state.chats.isEmpty)
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  vertical: state.chats.isEmpty ? 40 : 8,
+                ),
+                child: Text(
+                  !state.chatLogEnabled
+                      ? '记录已关闭，可在设置中开启「记录最近对话」'
+                      : '在手环上提问后，对话会显示在这里',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            for (final chat in state.chats)
+              _ChatCard(
+                key: ValueKey((chat.time, chat.question)),
+                entry: chat,
+                thinkLabel: _thinkLabelOf(state, chat),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -116,7 +83,7 @@ class _ConnectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = m.Theme.of(context);
+    final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final provider = state.currentProvider;
     final listening = state.listening;
@@ -126,22 +93,25 @@ class _ConnectionCard extends StatelessWidget {
         ? (listening ? '正在为手环代联网' : '手环已连接，尚未监听')
         : (state.miHealth ? '请在小米运动健康中连接手环' : '请先安装小米运动健康并配对手环');
 
-    return m.Material(
-      color: context.colorScheme.surfaceContainerLow,
-      shape: cardShapeOf(20),
+    return Material(
+      color: scheme.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          m.ListTile(
+          ListTile(
             contentPadding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-            leading: m.CircleAvatar(
+            leading: CircleAvatar(
               backgroundColor: connected
                   ? const Color(0xFFE0F6EE)
                   : scheme.surfaceContainerHighest,
               foregroundColor: connected
                   ? const Color(0xFF137753)
                   : scheme.onSurfaceVariant,
-              child: const Icon(m.Icons.watch_outlined),
+              child: const Icon(Icons.watch_outlined),
             ),
             title: Text(
               connected ? name : '手环未连接',
@@ -161,11 +131,11 @@ class _ConnectionCard extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
               ),
             ),
-          m.ListTile(
+          ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             leading: SizedBox(
               width: 40,
-              child: Icon(m.Icons.dns_outlined, color: scheme.primary),
+              child: Icon(Icons.dns_outlined, color: scheme.primary),
             ),
             title: Text(
               provider == null
@@ -187,7 +157,7 @@ class _ConnectionCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: const Icon(m.Icons.chevron_right),
+            trailing: const Icon(Icons.chevron_right),
             onTap: () => SettingsPage.openProviders(context),
           ),
           Padding(
@@ -195,10 +165,10 @@ class _ConnectionCard extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: m.FilledButton(
+                  child: FilledButton(
                     onPressed: () =>
                         Bridge.call(listening ? 'stopListen' : 'startListen'),
-                    style: m.FilledButton.styleFrom(
+                    style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     child: Text(listening ? '停止监听' : '开始监听'),
@@ -206,9 +176,9 @@ class _ConnectionCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: m.FilledButton.tonal(
+                  child: FilledButton.tonal(
                     onPressed: () => Bridge.call('pushHello'),
-                    style: m.FilledButton.styleFrom(
+                    style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     child: const Text('同步配置'),
@@ -253,7 +223,7 @@ class _ChatCardState extends State<_ChatCard>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final theme = m.Theme.of(context);
+    final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final c = widget.entry;
     final caption = theme.textTheme.bodySmall?.copyWith(
@@ -262,9 +232,12 @@ class _ChatCardState extends State<_ChatCard>
     final hasAnswer = c.answer.trim().isNotEmpty;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: m.Material(
-        color: context.colorScheme.surfaceContainerLow,
-        shape: cardShapeOf(18),
+      child: Material(
+        color: scheme.surfaceContainerLowest,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
           child: Column(
@@ -320,7 +293,7 @@ class _ChatCardState extends State<_ChatCard>
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (c.hasReason)
-                    m.TextButton(
+                    TextButton(
                       onPressed: _toggleReason,
                       child: Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,
@@ -329,16 +302,16 @@ class _ChatCardState extends State<_ChatCard>
                           const Text('思考过程'),
                           Text(_open ? '收起' : '展开'),
                           Icon(
-                            _open ? m.Icons.expand_less : m.Icons.expand_more,
+                            _open ? Icons.expand_less : Icons.expand_more,
                             size: 18,
                           ),
                         ],
                       ),
                     ),
                   if (hasAnswer)
-                    m.TextButton.icon(
+                    TextButton.icon(
                       onPressed: () => _copy(c.answer, '已复制回答'),
-                      icon: const Icon(m.Icons.copy_outlined, size: 16),
+                      icon: const Icon(Icons.copy_outlined, size: 16),
                       label: const Text('复制'),
                     ),
                 ],
@@ -362,7 +335,7 @@ class _ChatCardState extends State<_ChatCard>
                       ),
                       Align(
                         alignment: Alignment.centerRight,
-                        child: m.TextButton(
+                        child: TextButton(
                           onPressed: () => _copy(c.reason, '已复制思考过程'),
                           child: const Text('复制思考'),
                         ),

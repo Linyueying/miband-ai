@@ -181,7 +181,7 @@ node watch/test/ui.test.mjs
 bash app/test/jvm/run.sh
 ```
 
-对话页和连通性弹窗的截图测试使用 Flutter 3.50.4 和 Noto Sans SC 常规字重。可用 FontTools 将 [Google Fonts 的 Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 可变字体导出为静态字体，然后在 `app/` 目录运行测试。
+对话页、设置页和连通性弹窗的截图测试使用 Flutter 3.50.4 和 Noto Sans SC 常规字重。可用 FontTools 将 [Google Fonts 的 Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 可变字体导出为静态字体，然后在 `app/` 目录运行测试。
 
 ```bash
 fonttools varLib.instancer 'NotoSansSC[wght].ttf' wght=400 -o /tmp/NotoSansSC-Regular.ttf
@@ -224,6 +224,6 @@ openssl x509 -in watch/sign/release/certificate.pem -noout -fingerprint -sha256
 
 ## 许可证与致谢
 
-BandAI 使用 [GNU GPL v3.0](LICENSE) 许可证。感谢 [Vela_input_method](https://github.com/NEORUAA/Vela_input_method)、[ResonaUI](https://github.com/MingChengNetworkStudio/ResonaUI) 和 [prism_ui](https://github.com/chen08209/prism_ui)。第三方组件、修改说明和 SDK 来源见 [NOTICE.md](NOTICE.md)。
+BandAI 使用 [GNU GPL v3.0](LICENSE) 许可证。感谢 [Vela_input_method](https://github.com/NEORUAA/Vela_input_method)、[ResonaUI](https://github.com/MingChengNetworkStudio/ResonaUI) 和 [Flutter Material](https://github.com/flutter/packages/tree/main/packages/material_ui)。第三方组件、修改说明和 SDK 来源见 [NOTICE.md](NOTICE.md)。
 
 本项目由社区独立开发，与小米及模型服务商无隶属关系。相关商标归各自权利人所有。

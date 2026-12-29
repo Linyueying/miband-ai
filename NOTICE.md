@@ -23,10 +23,9 @@ https://github.com/NEORUAA/Vela_input_method
 Licensed under the MIT License（该目录内 LICENSE 为其原文）。
 本仓库对其做的修改：关闭词库分片加载，候选只出单字；键位与尺寸按 212×520 调整。
 
-### prism_ui
+### Flutter Material
 
-手机端界面依赖开源库 https://github.com/chen08209/prism_ui
-通过 `app/pubspec.yaml` 的 Git 依赖锁定版本引入，不在本仓库内分发源码。其许可证见上游仓库。
+手机端使用 Flutter 官方 [Material UI](https://github.com/flutter/packages/tree/main/packages/material_ui) 实现 Material 3 界面。该组件库采用 BSD 3-Clause 许可证。
 
 ### 小米穿戴通信 SDK（xms-wearable-lib）
 

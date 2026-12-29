@@ -45,5 +45,4 @@ app/test/jvm/lib/*.jar
 
 # 本地构建辅助
 app/android/local.properties
-prism_ui
 .temp_watch/

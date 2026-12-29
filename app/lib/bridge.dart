@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'settings_page.dart';
 
@@ -254,13 +254,6 @@ class AppState {
   );
 }
 
-/// 一条提示气泡。seq 让同样的文案连发两次也能重新弹出来。
-class ToastMsg {
-  const ToastMsg(this.text, this.seq);
-  final String text;
-  final int seq;
-}
-
 /// 与 Java 侧的 MethodChannel 桥：所有数据都来自手机端现有的后端类。
 class Bridge {
   Bridge._();
@@ -271,15 +264,19 @@ class Bridge {
   static const bool demo = bool.fromEnvironment('DEMO');
 
   static final ValueNotifier<AppState?> state = ValueNotifier<AppState?>(null);
-  static final ValueNotifier<ToastMsg?> toast = ValueNotifier<ToastMsg?>(null);
+  static final messengerKey = GlobalKey<ScaffoldMessengerState>();
 
-  static int _toastSeq = 0;
-
-  /// 所有零散提示都走这里；由 main.dart 的 ToastHost 画出来。
   static void showToast(String text) {
-    final t = text.trim();
-    if (t.isEmpty) return;
-    toast.value = ToastMsg(t, ++_toastSeq);
+    final message = text.trim();
+    if (message.isEmpty) return;
+    messengerKey.currentState
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(milliseconds: 2600),
+        ),
+      );
   }
 
   static GlobalKey<NavigatorState>? _nav;
@@ -315,9 +312,11 @@ class Bridge {
           final nav = _nav?.currentState;
           if (nav != null) {
             nav.push(
-              PageRouteBuilder<void>(
-                transitionDuration: const Duration(milliseconds: 260),
-                pageBuilder: (_, _, _) => const SettingsPage(),
+              MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('设置')),
+                  body: const SafeArea(top: false, child: SettingsPage()),
+                ),
               ),
             );
           }

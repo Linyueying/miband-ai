@@ -4,12 +4,11 @@ import 'dart:io';
 import 'package:bandai_clean/bridge.dart';
 import 'package:bandai_clean/editors.dart';
 import 'package:bandai_clean/home_page.dart';
-import 'package:bandai_clean/kit.dart';
+import 'package:bandai_clean/shell.dart';
 import 'package:bandai_clean/main.dart' show BandAiApp;
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 测试环境默认 Ahem 字体，中文会画成方块；把系统里抽出来的思源黑体映射上去。
 /// 返回是否真的加载到了 CJK 字体：CI 上没有这个字体文件，golden 像素对比
@@ -57,26 +56,6 @@ const _fixture = '''
   "devLogs": []
 }
 ''';
-
-Widget _root() => PrismApp(
-  title: 'BandAI',
-  debugShowCheckedModeBanner: false,
-  locale: const Locale('zh', 'CN'),
-  supportedLocales: const [Locale('zh', 'CN')],
-  theme: ThemeData(
-    colorScheme: seededColorScheme(
-      seedColor: const Color(0xFF2F7BEF),
-      brightness: Brightness.light,
-      style: ColorStyle.soft,
-    ),
-  ),
-  builder: (context, child) => ViewScope(
-    size: MediaQuery.sizeOf(context),
-    isMobile: MediaQuery.sizeOf(context).width < 600,
-    child: ToastHost(child: child!),
-  ),
-  home: const HomePage(),
-);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -131,18 +110,43 @@ void main() {
         matchesGoldenFile('goldens/chat_expanded.png'),
       );
     }
+
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    final navigation = find.byType(NavigationBar);
+    expect(tester.widget<NavigationBar>(navigation).selectedIndex, 1);
+    expect(find.text('模型与对话'), findsOneWidget);
+    if (hasCjk) {
+      await expectLater(
+        find.byType(AppShell),
+        matchesGoldenFile('goldens/settings.png'),
+      );
+    }
+    await tester.drag(find.byType(ListView), const Offset(0, -1200));
+    await tester.pumpAndSettle();
+    final about = find.text('BandAI 手机端');
+    expect(about.hitTestable(), findsOneWidget);
+    await tester.tap(find.text('对话'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<NavigationBar>(navigation).selectedIndex, 0);
+    expect(find.text('收起'), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: navigation, matching: find.text('设置')),
+    );
+    await tester.pumpAndSettle();
+    expect(about.hitTestable(), findsOneWidget);
   });
 
-  testWidgets('toast 真的会被画出来（测试连通性就是靠它/对话框回显）', (tester) async {
+  testWidgets('原生提示通过 SnackBar 显示并自动消失', (tester) async {
     Bridge.state.value = AppState.fromJson(
       jsonDecode(_fixture) as Map<String, dynamic>,
     );
-    await tester.pumpWidget(_root());
+    await tester.pumpWidget(const BandAiApp());
     await tester.pumpAndSettle();
 
     Bridge.showToast('已推送配置');
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsOneWidget);
 
     expect(find.text('已推送配置'), findsOneWidget);
 
@@ -179,26 +183,13 @@ void main() {
     );
 
     await tester.pumpWidget(
-      PrismApp(
-        title: 'BandAI',
-        locale: const Locale('zh', 'CN'),
-        supportedLocales: const [Locale('zh', 'CN')],
-        theme: ThemeData(
-          colorScheme: seededColorScheme(
-            seedColor: const Color(0xFF2F7BEF),
-            brightness: Brightness.light,
-            style: ColorStyle.soft,
-          ),
-        ),
-        builder: (context, child) => ViewScope(
-          size: MediaQuery.sizeOf(context),
-          isMobile: true,
-          child: child!,
-        ),
-        home: Builder(
-          builder: (context) => GestureDetector(
-            onTap: () => showConnTest(context, 0, 'DeepSeek'),
-            child: const Text('去测试'),
+      BandAiApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showConnTest(context, 0, 'DeepSeek'),
+              child: const Text('去测试'),
+            ),
           ),
         ),
       ),

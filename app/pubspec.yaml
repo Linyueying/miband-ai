@@ -1,5 +1,5 @@
 name: bandai_clean
-description: "BandAI 独立版：prism_ui 界面 + 自建 v2 链路（不注入宿主 APK）"
+description: "BandAI 独立版：Flutter Material 3 界面 + 自建 v2 链路（不注入宿主 APK）"
 publish_to: 'none'
 version: 3.2.3+114
 
@@ -9,10 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  prism_ui:
-    git:
-      url: https://github.com/chen08209/prism_ui.git
-      ref: '9e72834'
+  material_ui: ^1.14.0
 
 dev_dependencies:
   flutter_test:

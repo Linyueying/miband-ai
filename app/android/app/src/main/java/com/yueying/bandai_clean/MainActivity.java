@@ -30,7 +30,7 @@ import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
- * 独立版 BandAI：界面是 prism_ui(Flutter)，后端是我们自己写的 v2 链路
+ * 独立版 BandAI：界面是 Flutter Material 3，后端是我们自己写的 v2 链路
  * （手环只发一句，手机端选供应商、拼上下文、发 HTTP、把结果回推）。
  *
  * 跟旧的注入版相比没有任何宿主代码：设备状态来自 XmsLink，配置/历史/日志来自 core 包。

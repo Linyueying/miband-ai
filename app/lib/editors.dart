@@ -1,80 +1,86 @@
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'bridge.dart';
-import 'kit.dart';
 
-const _thinkValues = ['', 'off', 'low', 'high', 'max'];
-const _thinkLabels = ['默认', '关', '低', '高', '最高'];
-
-Future<void> showSimpleNote(
-  BuildContext context, {
-  required String title,
-  required String message,
-}) {
-  return showFloatingDialog<void>(
+Future<void> _sheet(BuildContext context, String title, WidgetBuilder builder) {
+  return showModalBottomSheet<void>(
     context: context,
-    child: AlertDialog(
-      title: title,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-        child: Text(
-          message,
-          style: AppTextStyle.subheadline.of(
-            context,
-          ).copyWith(color: context.colorScheme.onSurfaceVariant, height: 1.5),
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (context) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              builder(context),
+            ],
+          ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('知道了'),
-        ),
-      ],
     ),
   );
 }
 
-/// 供应商行菜单：设为当前 / 测试 / 编辑 / 删除。
 Future<void> showProviderMenu(
   BuildContext context,
   int index,
   Provider provider,
 ) {
-  return showFormSheet<void>(
-    context: context,
-    builder: (sheetContext) => _SheetBox(
-      title: provider.name.isEmpty ? '供应商' : provider.name,
+  return _sheet(
+    context,
+    provider.name.isEmpty ? '供应商' : provider.name,
+    (sheet) => Column(
       children: [
-        ValueRow(
-          label: '设为当前',
-          value: provider.active ? '使用中' : null,
+        ListTile(
+          title: const Text('设为当前'),
+          trailing: provider.active ? const Text('使用中') : null,
           onTap: () {
+            Navigator.pop(sheet);
             Bridge.call('setDefault', {'index': index});
-            Navigator.of(sheetContext).pop();
           },
         ),
-        ValueRow(
-          label: '测试连通性',
+        ListTile(
+          title: const Text('测试连通性'),
           onTap: () {
-            Navigator.of(sheetContext).pop();
+            Navigator.pop(sheet);
             showConnTest(context, index, provider.name);
           },
         ),
-        ValueRow(
-          label: '编辑',
+        ListTile(
+          title: const Text('编辑'),
           onTap: () {
-            Navigator.of(sheetContext).pop();
+            Navigator.pop(sheet);
             showProviderEditor(context, index, provider);
           },
         ),
-        ValueRow(
-          label: '删除',
-          labelColor: context.colorScheme.error,
+        ListTile(
+          title: const Text('删除'),
+          textColor: Theme.of(context).colorScheme.error,
           onTap: () {
-            Navigator.of(sheetContext).pop();
+            Navigator.pop(sheet);
             Bridge.call('deleteProvider', {'index': index});
           },
         ),
@@ -83,501 +89,265 @@ Future<void> showProviderMenu(
   );
 }
 
-/// 连通性测试：真的发一次最小请求，把状态码/耗时/回包片段摆在对话框里。
-///
-/// 早先这里是「弹个 toast 就完事」，而 toast 在界面上压根没有被渲染，
-/// 所以用户看到的就是点了没反应 —— 现在结果直接回显，失败也给出原因。
 Future<void> showConnTest(BuildContext context, int index, String name) {
-  return showFloatingDialog<void>(
+  final result = Bridge.call('testProvider', {'index': index});
+  return showDialog<void>(
     context: context,
-    dismissible: false,
-    child: _TestDialog(index: index, name: name),
+    barrierDismissible: false,
+    builder: (context) => FutureBuilder<Object?>(
+      future: result,
+      builder: (context, snapshot) {
+        final loading = snapshot.connectionState != ConnectionState.done;
+        return AlertDialog(
+          title: const Text('测试连通性'),
+          scrollable: true,
+          content: loading
+              ? const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    LinearProgressIndicator(),
+                    SizedBox(height: 16),
+                    Text('正在发送测试请求…'),
+                  ],
+                )
+              : _testResult(context, name, snapshot.data),
+          actions: [
+            TextButton(
+              onPressed: loading ? null : () => Navigator.pop(context),
+              child: Text(loading ? '请稍候' : '关闭'),
+            ),
+          ],
+        );
+      },
+    ),
   );
 }
 
-class _TestDialog extends StatefulWidget {
-  const _TestDialog({required this.index, required this.name});
-
-  final int index;
-  final String name;
-
-  @override
-  State<_TestDialog> createState() => _TestDialogState();
-}
-
-class _TestDialogState extends State<_TestDialog> {
-  bool _loading = true;
-  bool _ok = false;
-  String _msg = '';
-  String _detail = '';
-  int _code = 0;
-  int _ms = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _run();
-  }
-
-  Future<void> _run() async {
-    final raw = await Bridge.call('testProvider', {'index': widget.index});
-    var m = <String, dynamic>{};
-    if (raw is String && raw.isNotEmpty) {
-      try {
-        final d = jsonDecode(raw);
-        if (d is Map) m = Map<String, dynamic>.from(d);
-      } catch (_) {}
+Widget _testResult(BuildContext context, String name, Object? raw) {
+  Map<String, dynamic> data = {};
+  if (raw is String) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) data = decoded;
+    } on FormatException {
+      // 旧版后端可能返回非 JSON 文本，按未收到有效结果处理。
     }
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _ok = m['ok'] == true;
-      _msg = (m['msg'] ?? '').toString();
-      _detail = (m['detail'] ?? '').toString();
-      _code = (m['code'] is int) ? m['code'] as int : 0;
-      _ms = (m['ms'] is int) ? m['ms'] as int : 0;
-      if (_msg.isEmpty) _msg = '没有收到测试结果（后端没响应）';
-    });
   }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = context.colorScheme;
-    final name = widget.name.isEmpty ? '这个供应商' : widget.name;
-    return AlertDialog(
-      title: '测试连通性',
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                if (_loading)
-                  Text(
-                    '正在发一次最小请求…',
-                    style: AppTextStyle.subheadline.of(context).copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  )
-                else ...[
-                  StatusDot(on: _ok, size: 8),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyle.subheadline.of(
-                        context,
-                        emphasized: true,
-                      ).copyWith(color: scheme.onSurface),
-                    ),
-                  ),
-                ],
-              ],
+  final theme = Theme.of(context);
+  final ok = data['ok'] == true;
+  final msg = (data['msg'] ?? '').toString();
+  final detail = (data['detail'] ?? '').toString();
+  final code = data['code'];
+  final ms = data['ms'];
+  final stats = [
+    if (code is int && code > 0) 'HTTP $code',
+    if (ms is int && ms > 0) '$ms ms',
+  ];
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Icon(
+            ok ? Icons.check_circle_outline : Icons.error_outline,
+            color: ok ? theme.colorScheme.primary : theme.colorScheme.error,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              name.isEmpty ? '当前供应商' : name,
+              style: theme.textTheme.titleMedium,
             ),
-            if (!_loading) ...[
-              const SizedBox(height: 8),
-              Text(
-                _msg,
-                style: AppTextStyle.subheadline.of(context).copyWith(
-                  color: _ok ? scheme.onSurface : scheme.error,
-                  height: 1.45,
-                ),
-              ),
-              if (_detail.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
-                  decoration: BoxDecoration(
-                    color: scheme.onSurface.withValues(alpha: 0.035),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    _detail,
-                    maxLines: 6,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.caption1.of(context).copyWith(
-                      color: scheme.onSurfaceVariant,
-                      height: 1.55,
-                    ),
-                  ),
-                ),
-              ],
-              if (_code > 0 || _ms > 0) ...[
-                const SizedBox(height: 8),
-                Text(
-                  [
-                    if (_code > 0) 'HTTP $_code',
-                    if (_ms > 0) '$_ms ms',
-                  ].join(' · '),
-                  style: AppTextStyle.caption2.of(context).copyWith(
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
-                  ),
-                ),
-              ],
-            ],
-          ],
-        ),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _loading ? null : () => Navigator.of(context).pop(),
-          child: Text(_loading ? '请稍候' : '关闭'),
-        ),
+      const SizedBox(height: 12),
+      Text(msg.isEmpty ? '没有收到测试结果' : msg),
+      if (detail.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text(detail, maxLines: 6, overflow: TextOverflow.ellipsis),
       ],
-    );
-  }
+      if (stats.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text(stats.join(' · '), style: theme.textTheme.bodySmall),
+      ],
+    ],
+  );
 }
 
-/// 供应商编辑：名称 / 地址 / Key / 模型 / 思考深度。
+const _thinkLevels = {
+  '': '默认',
+  'off': '关',
+  'low': '低',
+  'high': '高',
+  'max': '最高',
+};
+
 Future<void> showProviderEditor(
   BuildContext context,
   int index,
   Provider provider,
 ) {
-  final name = TextEditingController(text: provider.name);
-  final url = TextEditingController(text: provider.baseUrl);
-  final key = TextEditingController(text: provider.key);
-  final model = TextEditingController(text: provider.model);
-  var think = provider.think;
+  final form = GlobalKey<FormState>();
+  final values = provider.toJson();
+  return _sheet(context, index >= 0 ? '编辑供应商' : '添加供应商', (sheet) {
+    Widget field(
+      String key,
+      String label,
+      String hint, {
+      bool required = false,
+    }) => Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: TextFormField(
+        initialValue: values[key],
+        decoration: InputDecoration(labelText: label, hintText: hint),
+        obscureText: key == 'key',
+        keyboardType: key == 'baseUrl' ? TextInputType.url : TextInputType.text,
+        autocorrect: false,
+        enableSuggestions: false,
+        validator: (v) =>
+            required && (v ?? '').trim().isEmpty ? '$label 不能为空' : null,
+        onSaved: (v) => values[key] = (v ?? '').trim(),
+      ),
+    );
 
-  return showFormSheet<void>(
-    context: context,
-    builder: (sheetContext) => StatefulBuilder(
-      builder: (sheetContext, setSheetState) => _SheetBox(
-        title: index >= 0 ? '编辑供应商' : '添加供应商',
-        scrollable: true,
+    return Form(
+      key: form,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Field(label: '名称', hint: '例如 DeepSeek', controller: name),
-          _Field(
-            label: 'Base URL',
-            hint: 'https://…/v1/chat/completions',
-            controller: url,
-            keyboardType: TextInputType.url,
+          field('name', '名称', '例如 DeepSeek', required: true),
+          field(
+            'baseUrl',
+            'Base URL',
+            'https://…/v1/chat/completions',
+            required: true,
           ),
-          _Field(
-            label: 'API Key',
-            hint: '粘贴你的 key',
-            controller: key,
-            obscure: true,
-          ),
-          _Field(
-            label: '模型',
-            hint: '例如 deepseek-flash',
-            controller: model,
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 14, bottom: 6),
-            child: Text(
-              '思考深度',
-              style: AppTextStyle.caption1.of(sheetContext).copyWith(
-                color: sheetContext.colorScheme.onSurfaceVariant,
-              ),
+          field('key', 'API Key', '粘贴 API Key'),
+          field('model', '模型', '例如 deepseek-flash'),
+          const Text('思考深度'),
+          StatefulBuilder(
+            builder: (context, update) => Wrap(
+              spacing: 8,
+              children: [
+                for (final level in _thinkLevels.entries)
+                  ChoiceChip(
+                    label: Text(level.value),
+                    selected: values['think'] == level.key,
+                    onSelected: (_) =>
+                        update(() => values['think'] = level.key),
+                  ),
+              ],
             ),
           ),
-          SegmentedControl<String>(
-            segments: [
-              for (var i = 0; i < _thinkValues.length; i++)
-                (_thinkValues[i], _thinkLabels[i]),
-            ],
-            value: think,
-            onChanged: (v) => setSheetState(() => think = v),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              '关=none；低/高/最高=low/high/max；默认=跟供应商一致（DeepSeek 官方默认思考开、强度 high）。'
-              '只在手机端可见思考过程，手环只显示正文。',
-              style: AppTextStyle.caption2.of(sheetContext).copyWith(
-                color: sheetContext.colorScheme.onSurfaceVariant,
-                height: 1.5,
-              ),
-            ),
+          Text(
+            '默认跟随供应商。手环只显示回答正文，思考过程可在手机上查看。',
+            style: Theme.of(sheet).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: TonalButton(
-              size: TonalButtonSize.bar,
-              label: '保存',
-              onPressed: () {
-                final n = name.text.trim();
-                final u = url.text.trim();
-                if (n.isEmpty || u.isEmpty) {
-                  showSimpleNote(
-                    sheetContext,
-                    title: '还没填完',
-                    message: '名称和 Base URL 不能为空。',
-                  );
-                  return;
-                }
-                Bridge.call('saveProvider', {
-                  'index': index,
-                  'provider': {
-                    'name': n,
-                    'baseUrl': u,
-                    'key': key.text.trim(),
-                    'model': model.text.trim(),
-                    'think': think,
-                  },
-                });
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-/// 系统提示词。
-Future<void> showPromptEditor(BuildContext context, String text) {
-  final controller = TextEditingController(text: text);
-  return showFormSheet<void>(
-    context: context,
-    builder: (sheetContext) => _SheetBox(
-      title: '系统提示词',
-      scrollable: true,
-      children: [
-        Text(
-          '手环发出的每次对话都会自动带上这段内容。',
-          style: AppTextStyle.caption1.of(sheetContext).copyWith(
-            color: sheetContext.colorScheme.onSurfaceVariant,
-            height: 1.5,
-          ),
-        ),
-        const SizedBox(height: 10),
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 132),
-          child: TextField(
-            controller: controller,
-            maxLines: 8,
-            minLines: 5,
-            decoration: _inputDecoration(
-              sheetContext,
-              '例如：你是手腕上的 AI 助手，回答简短口语化，不超过 60 字。',
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        SizedBox(
-          width: double.infinity,
-          height: 48,
-          child: TonalButton(
-            size: TonalButtonSize.bar,
-            label: '保存',
+          FilledButton(
             onPressed: () {
-              Bridge.call('setPrompt', {'text': controller.text.trim()});
-              Navigator.of(sheetContext).pop();
+              if (!form.currentState!.validate()) return;
+              form.currentState!.save();
+              Bridge.call('saveProvider', {'index': index, 'provider': values});
+              Navigator.pop(sheet);
             },
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-/// 快捷短语。
-Future<void> showChipEditor(BuildContext context, int index, String text) {
-  final controller = TextEditingController(text: text);
-  return showFormSheet<void>(
-    context: context,
-    builder: (sheetContext) => _SheetBox(
-      title: index >= 0 ? '编辑短语' : '添加快捷短语',
-      children: [
-        _Field(label: '内容', hint: '例如 今天天气怎么样', controller: controller),
-        const SizedBox(height: 14),
-        SizedBox(
-          width: double.infinity,
-          height: 48,
-          child: TonalButton(
-            size: TonalButtonSize.bar,
-            label: '保存',
-            onPressed: () {
-              final v = controller.text.trim();
-              if (v.isEmpty) {
-                if (index >= 0) {
-                  Bridge.call('saveChip', {'index': index, 'text': ''});
-                }
-                Navigator.of(sheetContext).pop();
-                return;
-              }
-              Bridge.call('saveChip', {'index': index, 'text': v});
-              Navigator.of(sheetContext).pop();
-            },
-          ),
-        ),
-        if (index >= 0) ...[
-          const SizedBox(height: 6),
-          ActionRow(
-            label: '删除这条短语',
-            destructive: true,
-            small: true,
-            onTap: () {
-              Bridge.call('saveChip', {'index': index, 'text': ''});
-              Navigator.of(sheetContext).pop();
-            },
-          ),
-        ],
-      ],
-    ),
-  );
-}
-
-/// 导出配置：支持脱敏（隐藏 API Key）或完整备份。
-Future<void> showExportSheet(BuildContext context) {
-  return showFormSheet<void>(
-    context: context,
-    builder: (sheetContext) => _SheetBox(
-      title: '导出配置',
-      children: [
-        ValueRow(
-          label: '隐藏 API Key 导出',
-          subtitle: '清空所有供应商的 Key，适合分享或排查问题',
-          showChevron: false,
-          onTap: () {
-            Navigator.of(sheetContext).pop();
-            Bridge.call('exportConfig', {'includeKeys': false});
-          },
-        ),
-        ValueRow(
-          label: '完整导出（含 API Key）',
-          subtitle: '保留全部 Key，仅用于个人换机备份',
-          showChevron: false,
-          onTap: () {
-            Navigator.of(sheetContext).pop();
-            Bridge.call('exportConfig', {'includeKeys': true});
-          },
-        ),
-      ],
-    ),
-  );
-}
-
-class _Field extends StatelessWidget {
-  const _Field({
-    required this.label,
-    required this.hint,
-    required this.controller,
-    this.obscure = false,
-    this.keyboardType,
-  });
-
-  final String label;
-  final String hint;
-  final TextEditingController controller;
-  final bool obscure;
-  final TextInputType? keyboardType;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: AppTextStyle.caption1.of(context).copyWith(
-              color: context.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 6),
-          TextField(
-            controller: controller,
-            obscureText: obscure,
-            keyboardType: keyboardType,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: _inputDecoration(context, hint),
+            child: const Text('保存'),
           ),
         ],
       ),
     );
-  }
-}
-
-/// 大圆角输入：prism 的 AppInputBorder 圆角 14 + surfaceContainerHighest 填充。
-InputDecoration _inputDecoration(BuildContext context, String hint) {
-  return InputDecoration(
-    hintText: hint,
-    filled: true,
-    border: AppShape.input.copyWith(borderRadius: AppRadius.all(14)),
-  );
-}
-
-class _SheetBox extends StatelessWidget {
-  const _SheetBox({
-    required this.title,
-    required this.children,
-    this.scrollable = false,
   });
+}
 
-  final String title;
-  final List<Widget> children;
-  final bool scrollable;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = context.colorScheme;
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
+Future<void> showPromptEditor(BuildContext context, String text) {
+  return _sheet(
+    context,
+    '系统提示词',
+    (sheet) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.title3.of(
-                    context,
-                    emphasized: true,
-                  ).copyWith(color: scheme.onSurface),
-                ),
-              ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => Navigator.of(context).maybePop(),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    '关闭',
-                    style: AppTextStyle.subheadline.of(
-                      context,
-                    ).copyWith(color: scheme.primary),
-                  ),
-                ),
-              ),
-            ],
+        const Text('手环发出的每次对话都会自动带上这段内容。'),
+        const SizedBox(height: 12),
+        TextFormField(
+          initialValue: text,
+          onChanged: (value) => text = value,
+          maxLines: 8,
+          minLines: 5,
+          decoration: const InputDecoration(hintText: '例如，回答简短口语化，不超过 60 字。'),
+        ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () {
+            Bridge.call('setPrompt', {'text': text.trim()});
+            Navigator.pop(sheet);
+          },
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<void> showChipEditor(BuildContext context, int index, String text) {
+  return _sheet(context, index >= 0 ? '编辑短语' : '添加快捷短语', (sheet) {
+    void save(String value) {
+      if (value.isNotEmpty || index >= 0) {
+        Bridge.call('saveChip', {'index': index, 'text': value});
+      }
+      Navigator.pop(sheet);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextFormField(
+          initialValue: text,
+          onChanged: (value) => text = value,
+          decoration: const InputDecoration(
+            labelText: '内容',
+            hintText: '例如 今天天气怎么样',
           ),
         ),
-        ...children,
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () => save(text.trim()),
+          child: const Text('保存'),
+        ),
+        if (index >= 0)
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(sheet).colorScheme.error,
+            ),
+            onPressed: () => save(''),
+            child: const Text('删除这条短语'),
+          ),
       ],
     );
+  });
+}
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        14,
-        20,
-        16 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: scrollable
-          ? SingleChildScrollView(child: content)
-          : SafeArea(top: false, child: content),
+Future<void> showExportSheet(BuildContext context) {
+  return _sheet(context, '导出配置', (sheet) {
+    void export(bool includeKeys) {
+      Navigator.pop(sheet);
+      Bridge.call('exportConfig', {'includeKeys': includeKeys});
+    }
+
+    return Column(
+      children: [
+        ListTile(
+          title: const Text('隐藏 API Key 导出'),
+          subtitle: const Text('导出文件不含密钥，适合分享或排查问题'),
+          onTap: () => export(false),
+        ),
+        ListTile(
+          title: const Text('完整导出（含 API Key）'),
+          subtitle: const Text('保留全部密钥，仅用于个人换机备份'),
+          onTap: () => export(true),
+        ),
+      ],
     );
-  }
+  });
 }

@@ -2,39 +2,14 @@ import 'dart:convert';
 
 import 'package:bandai_clean/bridge.dart';
 import 'package:bandai_clean/home_page.dart';
-import 'package:bandai_clean/i18n.dart';
-import 'package:bandai_clean/kit.dart';
 import 'package:bandai_clean/main.dart' show BandAiApp;
 import 'package:bandai_clean/settings_page.dart';
 import 'package:bandai_clean/shell.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
-Widget _app(Widget home) => PrismApp(
-  title: 'BandAI',
-  debugShowCheckedModeBanner: false,
-  locale: const Locale('zh', 'CN'),
-  supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
-  localizationsDelegates: const [
-    ZhUiLocalizations.delegate,
-    DefaultWidgetsLocalizations.delegate,
-  ],
-  theme: ThemeData(
-    colorScheme: seededColorScheme(
-      seedColor: const Color(0xFF2F7BEF),
-      brightness: Brightness.light,
-      style: ColorStyle.soft,
-    ),
-  ),
-  builder: (context, child) => ViewScope(
-    size: MediaQuery.sizeOf(context),
-    isMobile: true,
-    child: ToastHost(child: child!),
-  ),
-  home: home,
-);
+Widget _app(Widget home) => BandAiApp(home: Scaffold(body: home));
 
 const _baseState = '''
 {
@@ -85,17 +60,17 @@ void main() {
       tester.getTopLeft(find.text('模型与对话')).dy,
       greaterThan(tester.getBottomLeft(title).dy),
     );
-    final style = tester.widget<AppBar>(bar).systemOverlayStyle!;
+    final style = Theme.of(tester.element(bar)).appBarTheme.systemOverlayStyle!;
     expect(style.statusBarColor, const Color(0x00000000));
     expect(style.statusBarIconBrightness, Brightness.dark);
     expect(style.systemStatusBarContrastEnforced, false);
 
     await tester.drag(find.byType(ListView), const Offset(0, -1500));
     await tester.pumpAndSettle();
-    final dock = find.byType(NavigationDock);
+    final navigation = find.byType(NavigationBar);
     expect(
       tester.getBottomLeft(find.text('构建版本 test')).dy,
-      lessThan(tester.getTopLeft(dock).dy),
+      lessThan(tester.getTopLeft(navigation).dy),
     );
     expect(tester.getBottomLeft(find.text('对话')).dy, lessThanOrEqualTo(748));
   });
@@ -163,6 +138,60 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('DeepSeek · deepseek-chat'), findsOneWidget);
+  });
+
+  testWidgets('供应商表单在小屏键盘上方校验并保存完整配置', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel('bandai/ui');
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Bridge.state.value = const AppState();
+    await tester.pumpWidget(const BandAiApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加供应商'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+ 添加供应商'));
+    await tester.pumpAndSettle();
+
+    Future<void> tapVisible(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final save = find.text('保存');
+    await tapVisible(save);
+    expect(calls, isEmpty);
+    expect(find.text('名称 不能为空'), findsOneWidget);
+    final fields = find.byType(TextFormField);
+    expect(fields, findsNWidgets(4));
+    await tester.enterText(fields.first, ' Demo ');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await tester.pumpAndSettle();
+    await tester.enterText(fields.at(2), 'example');
+    await tester.enterText(fields.last, 'demo-model');
+    await tapVisible(find.text('高'));
+    await tapVisible(save);
+    expect(calls.single.method, 'saveProvider');
+    expect(calls.single.arguments, {
+      'index': -1,
+      'provider': {
+        'name': 'Demo',
+        'baseUrl': 'https://api.deepseek.com/v1/chat/completions',
+        'key': 'example',
+        'model': 'demo-model',
+        'think': 'high',
+      },
+    });
   });
 
   testWidgets('快捷短语：行末删除按钮与编辑器内删除都调用 saveChip 清空', (tester) async {
@@ -299,7 +328,7 @@ void main() {
     expect(find.text('复制思考').hitTestable(), findsOneWidget);
     expect(
       tester.getBottomLeft(find.text('复制思考')).dy,
-      lessThan(tester.getTopLeft(find.byType(NavigationDock)).dy),
+      lessThan(tester.getTopLeft(find.byType(NavigationBar)).dy),
     );
   });
 
