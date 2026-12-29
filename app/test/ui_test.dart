@@ -5,6 +5,7 @@ import 'package:bandai_clean/bridge.dart';
 import 'package:bandai_clean/editors.dart';
 import 'package:bandai_clean/home_page.dart';
 import 'package:bandai_clean/kit.dart';
+import 'package:bandai_clean/main.dart' show BandAiApp;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +15,10 @@ import 'package:prism_ui/prism_ui.dart';
 /// 返回是否真的加载到了 CJK 字体：CI 上没有这个字体文件，golden 像素对比
 /// 必然全红（方块字），所以 golden 只在有字体的本机跑；控件行为断言照常跑。
 Future<bool> _loadCjkFont() async {
-  final file = File('/opt/bandai-flutter/fonts/NotoSansSC-Regular.ttf');
+  final file = File(
+    Platform.environment['BANDAI_TEST_FONT'] ??
+        '/opt/bandai-flutter/fonts/NotoSansSC-Regular.ttf',
+  );
   if (!file.existsSync()) return false;
   final bytes = file.readAsBytesSync();
   final data = ByteData.view(bytes.buffer, bytes.offsetInBytes, bytes.length);
@@ -75,17 +79,31 @@ Widget _root() => PrismApp(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late bool hasCjk;
+  setUpAll(() async {
+    hasCjk = await _loadCjkFont();
+    if (hasCjk) {
+      final icons = FontLoader('MaterialIcons');
+      icons.addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+      await icons.load();
+    }
+  });
+
   testWidgets('最近对话：思考过程默认收起，点击展开', (tester) async {
-    final hasCjk = await _loadCjkFont();
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
 
-    Bridge.state.value = AppState.fromJson(
-      jsonDecode(_fixture) as Map<String, dynamic>,
-    );
+    final data = jsonDecode(_fixture) as Map<String, dynamic>;
+    // 固定截图显示的本地时间，避免跨时区运行时发生像素差异。
+    data['chats'][0]['t'] = DateTime(2025, 11, 11, 6, 5).millisecondsSinceEpoch;
+    data['chats'][1]['t'] = DateTime(2025, 11, 11, 6, 1).millisecondsSinceEpoch;
+    Bridge.state.value = AppState.fromJson(data);
 
-    await tester.pumpWidget(_root());
+    tester.view.viewPadding = const FakeViewPadding(top: 132, bottom: 84);
+    tester.view.padding = tester.view.viewPadding;
+    await tester.pumpWidget(const BandAiApp());
     await tester.pumpAndSettle();
 
     // 默认收起：只有「思考过程」入口，正文不在屏幕上
@@ -116,7 +134,6 @@ void main() {
   });
 
   testWidgets('toast 真的会被画出来（测试连通性就是靠它/对话框回显）', (tester) async {
-    await _loadCjkFont();
     Bridge.state.value = AppState.fromJson(
       jsonDecode(_fixture) as Map<String, dynamic>,
     );
@@ -135,7 +152,6 @@ void main() {
   });
 
   testWidgets('测试连通性：后端返回的结果真的显示在对话框里', (tester) async {
-    final hasCjk = await _loadCjkFont();
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);

@@ -212,6 +212,97 @@ void main() {
     expect(calls.last.arguments, {'index': 1, 'text': ''});
   });
 
+  testWidgets('对话首页可控制监听、同步配置并直接管理供应商', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel('bandai/ui');
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Bridge.state.value = const AppState(chatLogEnabled: false);
+    await tester.pumpWidget(const BandAiApp());
+    await tester.pumpAndSettle();
+    expect(find.text('手环未连接'), findsOneWidget);
+    expect(find.textContaining('记录已关闭'), findsOneWidget);
+    expect(find.text('清空'), findsNothing);
+    await tester.tap(find.text('开始监听'));
+    await tester.pumpAndSettle();
+
+    Bridge.state.value = AppState.fromJson(jsonDecode(_baseState));
+    await tester.pumpAndSettle();
+    expect(find.text('小米手环 9'), findsOneWidget);
+    expect(find.text('今日请求 3 次'), findsOneWidget);
+    expect(find.text('帮我写一句祝福').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('停止监听'));
+    await tester.tap(find.text('同步配置'));
+    await tester.pumpAndSettle();
+    expect(calls.map((call) => call.method), [
+      'startListen',
+      'stopListen',
+      'pushHello',
+    ]);
+
+    await tester.tap(find.text('deepseek-chat'));
+    await tester.pumpAndSettle();
+    expect(find.text('+ 添加供应商'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(find.text('清空最近对话'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(calls, hasLength(3));
+  });
+
+  testWidgets('小屏大字体下长问答可滚动，展开思考后复制按钮位于导航上方', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.viewPadding = const FakeViewPadding(top: 44, bottom: 28);
+    tester.view.padding = tester.view.viewPadding;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final model = 'long-model-name-' * 5;
+    Bridge.state.value = AppState(
+      connected: true,
+      listening: true,
+      device: '小米手环' * 10,
+      providers: [Provider(name: '供应商' * 8, model: model)],
+      chats: [
+        ChatEntry(
+          time: 1762812345000,
+          question: '在手环上提问' * 3,
+          answer: '一段较长的回答。' * 14,
+          model: model,
+          reason: '这是一段思考过程。' * 10,
+          think: 'max',
+        ),
+      ],
+    );
+    await tester.pumpWidget(const BandAiApp());
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('BandAI')).dy, greaterThanOrEqualTo(44));
+    final list = find.byType(ListView);
+    await tester.drag(list, const Offset(0, -2500));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('展开'));
+    await tester.pumpAndSettle();
+    await tester.drag(list, const Offset(0, -1500));
+    await tester.pumpAndSettle();
+    expect(find.text('复制思考').hitTestable(), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.text('复制思考')).dy,
+      lessThan(tester.getTopLeft(find.byType(NavigationDock)).dy),
+    );
+  });
+
   testWidgets('最近对话：保留历史思考档位，并支持复制回答与思考过程', (tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;

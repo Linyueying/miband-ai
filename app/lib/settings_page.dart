@@ -5,6 +5,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'bridge.dart';
 import 'editors.dart';
 import 'kit.dart';
+import 'main_tab_body.dart';
 import 'style.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -12,40 +13,20 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = context.colorScheme;
     return PrismPage(
       title: '设置',
-      body: AppBarClearance(
-        child: m.Theme(
-          data: m.ThemeData(
-            colorScheme: m.ColorScheme.fromSeed(seedColor: scheme.primary)
-                .copyWith(
-                  onSurface: scheme.onSurface,
-                  onSurfaceVariant: scheme.onSurfaceVariant,
-                ),
-            listTileTheme: const m.ListTileThemeData(
-              visualDensity: m.VisualDensity(vertical: -1),
-              contentPadding: EdgeInsets.symmetric(horizontal: 20),
-              minLeadingWidth: 32,
-            ),
-          ),
-          child: Padding(
-            padding: EdgeInsets.only(
-              bottom: dockClearanceOf(context, spacing: 8),
-            ),
-            child: m.Material(
-              type: m.MaterialType.transparency,
-              child: ValueListenableBuilder<AppState?>(
-                valueListenable: Bridge.state,
-                builder: (context, state, _) =>
-                    _preferences(context, state ?? const AppState()),
-              ),
-            ),
-          ),
+      body: MainTabBody(
+        child: ValueListenableBuilder<AppState?>(
+          valueListenable: Bridge.state,
+          builder: (context, state, _) =>
+              _preferences(context, state ?? const AppState()),
         ),
       ),
     );
   }
+
+  static void openProviders(BuildContext context) =>
+      _open(context, '供应商', _providers);
 
   Widget _preferences(BuildContext context, AppState state) {
     final provider = state.currentProvider;
@@ -69,7 +50,7 @@ class SettingsPage extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          onTap: () => _open(context, '供应商', _providers),
+          onTap: () => openProviders(context),
         ),
         m.ListTile(
           leading: const Icon(m.Icons.notes_outlined),
@@ -191,7 +172,7 @@ class SettingsPage extends StatelessWidget {
   );
 
   // 子页面独立订阅原生状态，编辑后立即更新，返回时保留设置列表位置。
-  void _open(
+  static void _open(
     BuildContext context,
     String title,
     Widget Function(BuildContext, AppState) content,
@@ -239,7 +220,7 @@ class SettingsPage extends StatelessWidget {
     ],
   );
 
-  Widget _providers(BuildContext context, AppState state) {
+  static Widget _providers(BuildContext context, AppState state) {
     final providers = state.providers;
     return Section(
       footer: '点按供应商可切换、测试、编辑或删除。',
@@ -270,7 +251,7 @@ class SettingsPage extends StatelessWidget {
     );
   }
 
-  Widget _providerRow(BuildContext context, int index, Provider p) {
+  static Widget _providerRow(BuildContext context, int index, Provider p) {
     final scheme = context.colorScheme;
     final meta = [
       if (p.model.isNotEmpty) p.model,
@@ -452,6 +433,7 @@ class SettingsPage extends StatelessWidget {
           subtitle: '小米穿戴 SDK 报告的连接标志',
           value: state.bound ? '已连接' : '未连接',
         ),
+        const ValueRow(label: '通信协议', value: 'FETCH 代理'),
         ValueRow(label: '监听状态', value: state.listening ? '运行中' : '未启动'),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),

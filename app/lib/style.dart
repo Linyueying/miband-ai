@@ -8,10 +8,7 @@ import 'package:prism_ui/prism_ui.dart';
 enum UiStyle { restrained, vivid, glass }
 
 /// 编译期传入的原始字符串，默认 [UiStyle.glass]（= 用户拍板的「白底 + 淡蓝 + dock」）。
-const uiStyleDefine = String.fromEnvironment(
-  'UI_STYLE',
-  defaultValue: 'glass',
-);
+const uiStyleDefine = String.fromEnvironment('UI_STYLE', defaultValue: 'glass');
 
 /// 把 --dart-define 的字符串折成枚举；拼错就退回默认，不崩。
 UiStyle uiStyleOf(String raw) => switch (raw.trim().toLowerCase()) {
@@ -23,17 +20,8 @@ UiStyle uiStyleOf(String raw) => switch (raw.trim().toLowerCase()) {
 /// 本次构建实际生效的风格。
 final uiStyle = uiStyleOf(uiStyleDefine);
 
-/// 主按钮：实心 primary；pressTonal 时按下换成 tonal 底。
-enum PrimaryActionStyle { solid, pressTonal }
-
-/// 次按钮：纯文字 / tonal（有底色的填充按钮）/ 玻璃。
-enum SecondaryActionStyle { text, tonal, glass }
-
 /// 分组标题的记号：竖条 / 主色圆点 + 胶囊 / 竖条 + 条目数 chip。
 enum SectionMarkStyle { bar, dotPill, barCount }
-
-/// Hero 卡的填充：tinted / 渐变 + 外描边 / tinted + 内描边。
-enum HeroFillStyle { tinted, gradient, ring }
 
 /// glass 用的显式白蓝色板。
 ///
@@ -58,8 +46,6 @@ class UiPalette {
     required this.accent,
     required this.textPrimary,
     required this.textSecondary,
-    required this.heroStroke,
-    required this.heroWash,
   });
 
   /// 画布基准色（pageCanvasOf 的返回值）：近白带一点蓝。
@@ -78,7 +64,7 @@ class UiPalette {
   final Color sectionBar;
   final Color sectionTitle;
 
-  /// chip（模型 / 思考档 / 分组计数）：底 + 字。
+  /// chip（分组计数）：底 + 字。
   final Color chipFill;
   final Color chipInk;
 
@@ -88,10 +74,6 @@ class UiPalette {
   /// 正文主色 / 次要文字。
   final Color textPrimary;
   final Color textSecondary;
-
-  /// Hero 卡：1px 描边 + 左上角的淡蓝 wash。
-  final Color heroStroke;
-  final Color heroWash;
 }
 
 /// 一套预设的全部可调参数。数值一律写死，不做「感觉一下」。
@@ -106,10 +88,6 @@ class UiStylePreset {
     required this.canvasTopFade,
     required this.cardRadius,
     required this.persistentBar,
-    required this.barBuildChip,
-    required this.hero,
-    required this.primaryAction,
-    required this.secondaryAction,
     required this.sectionMark,
     required this.statAccentNumber,
     required this.statCornerDot,
@@ -141,12 +119,6 @@ class UiStylePreset {
   /// 标题栏是否常驻主色 8% 的玻璃底（false = 跟画布同色，滚起来才浮出）。
   final bool persistentBar;
 
-  /// 标题右边是否挂构建号 chip。
-  final bool barBuildChip;
-
-  final HeroFillStyle hero;
-  final PrimaryActionStyle primaryAction;
-  final SecondaryActionStyle secondaryAction;
   final SectionMarkStyle sectionMark;
 
   /// 用量块数字是否用主色。
@@ -155,7 +127,7 @@ class UiStylePreset {
   /// 用量块左上角是否点一颗 8% 主色圆点。
   final bool statCornerDot;
 
-  /// 模型 chip 是否用主色 12% 底。
+  /// 分组计数 chip 是否用主色 12% 底。
   final bool primaryChip;
 
   /// 是否挂底部导航 dock（挂上后设置从 dock 进，不再走右上角）。
@@ -237,7 +209,7 @@ class UiStylePreset {
     palette?.sectionTitle ?? scheme.onSurfaceVariant,
   );
 
-  /// chip（模型 / 思考档 / 分组计数）的（底色, 字色）。
+  /// chip（分组计数）的（底色, 字色）。
   (Color, Color) chipColorsOf(ColorScheme scheme) {
     final fixed = palette;
     if (fixed != null) return (fixed.chipFill, fixed.chipInk);
@@ -283,10 +255,6 @@ class UiStylePreset {
     canvasTopFade: 0,
     cardRadius: 24,
     persistentBar: false,
-    barBuildChip: false,
-    hero: HeroFillStyle.tinted,
-    primaryAction: PrimaryActionStyle.solid,
-    secondaryAction: SecondaryActionStyle.text,
     sectionMark: SectionMarkStyle.bar,
     statAccentNumber: false,
     statCornerDot: false,
@@ -294,7 +262,7 @@ class UiStylePreset {
     dock: false,
   );
 
-  /// B vivid：饱和配色 + 渐变画布 + 渐变 Hero，色彩构成最重的一套。
+  /// B vivid：饱和配色 + 渐变画布，色彩构成最重的一套。
   static const vivid = UiStylePreset(
     style: UiStyle.vivid,
     seed: Color(0xFF2F5BFF),
@@ -304,10 +272,6 @@ class UiStylePreset {
     canvasTopFade: 0.12,
     cardRadius: 26,
     persistentBar: true,
-    barBuildChip: false,
-    hero: HeroFillStyle.gradient,
-    primaryAction: PrimaryActionStyle.pressTonal,
-    secondaryAction: SecondaryActionStyle.tonal,
     sectionMark: SectionMarkStyle.dotPill,
     statAccentNumber: true,
     statCornerDot: false,
@@ -330,8 +294,6 @@ class UiStylePreset {
     accent: Color(0xFF4C8DF6),
     textPrimary: Color(0xFF1E3A5F),
     textSecondary: Color(0xFF6B7C93),
-    heroStroke: Color(0xFFE4EEFB),
-    heroWash: Color(0xFF4C8DF6),
   );
 
   /// C glass：白底 + 淡蓝 + 常驻玻璃 + 底部 dock。
@@ -348,10 +310,6 @@ class UiStylePreset {
     canvasTopFade: 0,
     cardRadius: 28,
     persistentBar: true,
-    barBuildChip: true,
-    hero: HeroFillStyle.ring,
-    primaryAction: PrimaryActionStyle.solid,
-    secondaryAction: SecondaryActionStyle.glass,
     sectionMark: SectionMarkStyle.barCount,
     statAccentNumber: true,
     statCornerDot: true,

@@ -30,10 +30,6 @@ const systemBars = SystemUiOverlayStyle(
   systemNavigationBarContrastEnforced: false,
 );
 
-double dockClearanceOf(BuildContext context, {double spacing = 24}) =>
-    (DockSlot.maybeOf(context)?.inset ?? MediaQuery.paddingOf(context).bottom) +
-    spacing;
-
 /// 卡片形状：glass 给 1px 浅蓝描边（白卡靠它从画布上分出来），A/B 不描边。
 OutlinedBorder cardShapeOf(double radius) {
   final side = uiStylePreset.cardSide;
@@ -49,16 +45,12 @@ class PrismPage extends StatefulWidget {
     required this.body,
     this.actions = const [],
     this.leading,
-    this.titleBadge,
   });
 
   final String title;
   final Widget body;
   final List<Widget> actions;
   final Widget? leading;
-
-  /// 标题旁的构建号；只有 glass 预设会把它画成 TonalChip。
-  final String? titleBadge;
 
   @override
   State<PrismPage> createState() => _PrismPageState();
@@ -94,28 +86,11 @@ class _PrismPageState extends State<PrismPage> {
       AppTextStyle.headline.of(context, emphasized: true),
       t,
     );
-    final title = Text(
+    return Text(
       widget.title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: style,
-    );
-    final badge = widget.titleBadge;
-    if (!uiStylePreset.barBuildChip || badge == null || badge.isEmpty) {
-      return title;
-    }
-    final scheme = context.colorScheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(child: title),
-        const SizedBox(width: 8),
-        TonalChip(
-          label: badge,
-          color: scheme.primary.withValues(alpha: 0.12),
-          foregroundColor: scheme.primary,
-        ),
-      ],
     );
   }
 
@@ -124,9 +99,6 @@ class _PrismPageState extends State<PrismPage> {
     final canPop = Navigator.of(context).canPop();
     final preset = uiStylePreset;
     final canvas = pageCanvasOf(context.colorScheme);
-    // dock 自己画在 scaffold 的 foot 槽里；内容底部的让位由页面自己的
-    // ListView padding 负责（[dockClearanceOf]），这里不再套一层 Padding ——
-    // 套两层会白空一整个 dock 高度。
     final dock = DockSlot.maybeOf(context);
     Widget body = NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
@@ -344,7 +316,7 @@ class ValueRow extends StatelessWidget {
   final bool showChevron;
   final Widget? leading;
 
-  /// 整块替掉右侧的值，例如首页「本次请求」那颗数值胶囊。
+  /// 自定义行末控件，例如快捷短语的删除按钮。
   final Widget? trailing;
 
   /// 行高统一 56：prism 的 listRowMinHeight。
