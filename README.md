@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/bandai-logo.png" width="144" alt="BandAI Logo">
+</p>
+
 # BandAI · 小米手环助手
 
 **下载手机端 v0.1.1（APK，按设备架构选一个）**
