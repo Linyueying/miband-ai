@@ -43,6 +43,84 @@ const _baseState = '''
 ''';
 
 void main() {
+  test('手环互联状态只在指定 SDK 错误时提示未检测到应用', () {
+    const missing = 'requestPermission 失败: AppNotInstalledException: app not installed';
+    expect(const AppState(lastError: missing).wearLinkStatus,
+        WearLinkStatus.disconnected);
+    expect(const AppState(connected: true).wearLinkStatus,
+        WearLinkStatus.awaitingPermission);
+    expect(const AppState(connected: true, lastError: missing).wearLinkStatus,
+        WearLinkStatus.watchAppNotDetected);
+    expect(
+      const AppState(
+        connected: true,
+        lastError: 'requestPermission 失败: SecurityException: denied',
+      ).wearLinkStatus,
+      WearLinkStatus.awaitingPermission,
+    );
+    expect(
+      const AppState(
+        connected: true,
+        lastError: 'getConnectedNodes 失败: AppNotInstalledException: app not installed',
+      ).wearLinkStatus,
+      WearLinkStatus.awaitingPermission,
+    );
+    expect(const AppState(connected: true, bound: true, lastError: missing).wearLinkStatus,
+        WearLinkStatus.authorized);
+    expect(const AppState(connected: true, bound: true, listening: true).wearLinkStatus,
+        WearLinkStatus.listening);
+  });
+
+  testWidgets('未检测到手环端应用时显示安装引导，重试使用原监听流程', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel('bandai/ui');
+    final calls = <MethodCall>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const missing = 'requestPermission 失败: AppNotInstalledException: app not installed';
+    Bridge.state.value = const AppState(
+      connected: true,
+      device: '小米手环 9',
+      lastError: missing,
+    );
+    await tester.pumpWidget(const BandAiApp());
+    await tester.pumpAndSettle();
+    expect(find.text('手环已连接，未检测到 BandAI'), findsOneWidget);
+    expect(find.textContaining('请确认手环已安装并打开'), findsOneWidget);
+    expect(find.text(missing), findsNothing);
+    await tester.tap(find.text('重新检测'));
+    await tester.pumpAndSettle();
+    expect(calls.map((call) => call.method), ['startListen']);
+
+    // Same callback on a newer disconnected/authorized UI snapshot must not
+    // display a misleading old app-not-detected state.
+    Bridge.state.value = const AppState(connected: false, lastError: missing);
+    await tester.pumpAndSettle();
+    expect(find.text('手环未连接'), findsOneWidget);
+    expect(find.text('重新检测'), findsNothing);
+    expect(find.text(missing), findsNothing);
+    Bridge.state.value = const AppState(connected: true);
+    await tester.pumpAndSettle();
+    expect(find.text('手环已连接，待互联授权'), findsOneWidget);
+    expect(find.text('重新检测'), findsNothing);
+    Bridge.state.value = const AppState(connected: true, bound: true, lastError: missing);
+    await tester.pumpAndSettle();
+    expect(find.text('互联已授权，尚未监听'), findsOneWidget);
+    expect(find.text('重新检测'), findsNothing);
+    expect(find.text(missing), findsNothing);
+    Bridge.state.value = const AppState(connected: true, bound: true, listening: true);
+    await tester.pumpAndSettle();
+    expect(find.text('正在为手环代联网'), findsOneWidget);
+    expect(find.text('停止监听'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('设置页避开挖孔和手势区，底部导航不遮挡最后一项', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 780);

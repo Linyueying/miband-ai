@@ -4,17 +4,17 @@
 
 # BandAI · 小米手环助手
 
-**下载手机端 v0.1.2（APK，按设备架构选一个）**
+**下载手机端 v0.1.21（APK，按设备架构选一个）**
 
-- **[ARM64（arm64-v8a，推荐大多数现代手机）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.2/bandai-android-arm64-v8a-signed.apk)**
-- **[ARM32（armeabi-v7a）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.2/bandai-android-armeabi-v7a-signed.apk)**
-- **[x86_64（对应设备或模拟器）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.2/bandai-android-x86_64-signed.apk)**
+- **[ARM64（arm64-v8a，推荐大多数现代手机）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.21/bandai-android-arm64-v8a-signed.apk)**
+- **[ARM32（armeabi-v7a）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.21/bandai-android-armeabi-v7a-signed.apk)**
+- **[x86_64（对应设备或模拟器）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.21/bandai-android-x86_64-signed.apk)**
 
-**[下载手环端 v0.1.2（RPK）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.2/com.yueying.mibandai.release.0.1.2-signed.rpk)**
+**[下载手环端 v0.1.21（RPK）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.21/com.yueying.mibandai.release.0.1.21-signed.rpk)**
 
 首次使用请安装两端。v0.1.1 起不再提供通用 APK；每台手机只需下载一种架构的 APK，手环端仍只需一个 RPK。
 
-[版本说明与全部附件](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.2) · [旧版 v0.1.1](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.1) · [旧版 v0.1.0（通用 APK）](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.0) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
+[版本说明与全部附件](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.21) · [旧版 v0.1.2](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.2) · [旧版 v0.1.1](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.1) · [旧版 v0.1.0（通用 APK）](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.0) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
 
 在小米手环上提问和追问，Android 手机负责调用 AI 模型。手环无需单独联网。
 

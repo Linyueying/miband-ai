@@ -351,9 +351,17 @@ class SettingsPage extends StatelessWidget {
           trailing: Text(state.miHealth ? '已安装' : '未安装'),
         ),
         ListTile(
-          title: const Text('设备绑定'),
-          subtitle: const Text('小米穿戴 SDK 报告的连接标志'),
-          trailing: Text(state.bound ? '已连接' : '未连接'),
+          title: const Text('手环连接'),
+          subtitle: const Text('小米穿戴 SDK 报告的设备连接状态'),
+          trailing: Text(state.connected ? '已连接' : '未连接'),
+        ),
+        ListTile(
+          title: const Text('手环端应用与互联状态'),
+          subtitle: Text(state.wearLinkLabel),
+        ),
+        ListTile(
+          title: const Text('互联授权'),
+          trailing: Text(state.bound ? '已授权' : '未授权'),
         ),
         const ListTile(title: Text('通信协议'), trailing: Text('FETCH 代理')),
         ListTile(

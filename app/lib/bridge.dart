@@ -133,6 +133,15 @@ class ChatEntry {
   );
 }
 
+/// Presentation only: this describes the SDK result, not an installation probe.
+enum WearLinkStatus {
+  disconnected,
+  watchAppNotDetected,
+  awaitingPermission,
+  authorized,
+  listening,
+}
+
 class AppState {
   const AppState({
     this.build = '',
@@ -169,7 +178,7 @@ class AppState {
   /// 是否找到了宿主的 MessageFragment（找不到说明原生首页没起来，桥接读不到状态）。
   final bool frag;
 
-  /// 宿主自己记录的「设备已连接」标志。
+  /// 小米 SDK 已返回互联授权（与蓝牙设备已连接不同）。
   final bool bound;
   final String device;
   final List<Provider> providers;
@@ -201,6 +210,33 @@ class AppState {
   final String lastError;
   final bool miHealth;
   final List<String> devLogs;
+
+  /// 仅在实际授权调用返回对应异常时提示未检测到手环端应用。
+  /// 尚未授权并不能证明未安装；不改变 SDK 的授权或监听状态。
+  bool get hasWatchAppNotDetectedError => RegExp(
+    r'^(?:requestPermission 失败|申请权限异常): AppNotInstalledException(?::|$)',
+  ).hasMatch(lastError);
+
+  bool get watchAppNotDetected =>
+      connected && !listening && !bound && hasWatchAppNotDetectedError;
+
+  WearLinkStatus get wearLinkStatus {
+    if (!connected) return WearLinkStatus.disconnected;
+    if (listening) return WearLinkStatus.listening;
+    if (watchAppNotDetected) return WearLinkStatus.watchAppNotDetected;
+    if (bound) return WearLinkStatus.authorized;
+    return WearLinkStatus.awaitingPermission;
+  }
+
+  String get wearLinkLabel => switch (wearLinkStatus) {
+    WearLinkStatus.disconnected => miHealth
+        ? '请在小米运动健康中连接手环'
+        : '请先安装小米运动健康并配对手环',
+    WearLinkStatus.watchAppNotDetected => '手环已连接，未检测到 BandAI',
+    WearLinkStatus.awaitingPermission => '手环已连接，待互联授权',
+    WearLinkStatus.authorized => '互联已授权，尚未监听',
+    WearLinkStatus.listening => '正在为手环代联网',
+  };
 
   Provider? get currentProvider {
     for (final p in providers) {
