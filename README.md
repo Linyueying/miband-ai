@@ -1,10 +1,10 @@
 # BandAI · 小米手环助手
 
-**[下载手机端 v0.1.0（APK）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.0/bandai-android-signed.apk)**
+**[下载手机端 v0.1.0（在 Assets 中选 APK）](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.0)**
 
 **[下载手环端 v0.1.0（RPK）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.0/com.yueying.mibandai.release.0.1.0-signed.rpk)**
 
-首次使用请安装两端，签名证书已核对一致。
+首次使用请安装两端。已发布的 v0.1.0 仍提供原 APK；从下一次构建起，手机端只生成按架构区分的独立 APK，每台设备只装一个，手环端仍只用一个 RPK。
 
 [版本说明与校验值](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.0) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
 
@@ -33,7 +33,7 @@
 
 ### 安装与首次对话
 
-1. **安装手机端。** 在 Android 手机上打开下载的 APK，完成安装。进入小米运动健康，确认手环显示已连接。
+1. **安装手机端。** 若发布页有多个 APK，64 位 ARM 安卓系统选 `arm64-v8a`，32 位 ARM 安卓系统选 `armeabi-v7a`；`x86_64` 仅供对应系统或模拟器。不确定时用 `adb shell getprop ro.product.cpu.abilist` 查看第一项。在 Android 手机上打开下载的 APK，完成安装。进入小米运动健康，确认手环显示已连接。
 2. **安装手环端。** 将下载的 RPK 通过设备支持的 Vela 快应用安装工具导入手环。安装后，在手环应用列表中找到 **BandAI**。
 3. **配置模型。** 打开手机端 BandAI，点首页的 **添加供应商**，或进入 **设置 → 供应商**，再点 **+ 添加供应商**，填写下表中的信息。保存后选中该供应商。
 4. **开始监听。** 回到手机端首页，点击 **开始监听**。看到“正在为手环代联网”后，在手环上打开 BandAI。
@@ -162,11 +162,11 @@ bash tools/fetch-xms-sdk.sh
 (
   cd app
   flutter pub get
-  flutter build apk --release
+  flutter build apk --release --split-per-abi
 )
 ```
 
-SDK 脚本从小米官方来源下载 AAR 并校验 SHA-256。APK 位于 `app/build/app/outputs/flutter-apk/app-release.apk`。未配置签名时产生的未签名包仅供编译检查。
+SDK 脚本从小米官方来源下载 AAR 并校验 SHA-256。三个独立 APK 位于 `app/build/app/outputs/flutter-apk/app-<abi>-release.apk`，架构为 `arm64-v8a`、`armeabi-v7a` 和 `x86_64`。GitHub 分发不使用 ABI 版本号偏移：三包保留同一项目 versionCode，后续更新继续递增。未配置签名时产生的未签名包仅供编译检查。
 
 ### 测试
 
@@ -208,10 +208,12 @@ BANDAI_TEST_FONT=/tmp/NotoSansSC-Regular.ttf flutter test
 | `BANDAI_KEYSTORE_PASS` | keystore 口令 |
 | `BANDAI_KEYSTORE_ALIAS` | 密钥别名，默认为 `bandai` |
 
-缺少签名材料时，工作流可能产生临时自签 RPK 或未签名 APK。发布前核对产物与证书指纹，确认双端均为正式签名。发布后更新本页顶部的版本号和下载链接。
+缺少签名材料时，常规 CI 可生成仅供编译检查的临时自签 RPK 或未签名 APK；正式标签发布直接失败。CI 核对每个 APK 的实际架构、包名、版本及签名证书；Release 只接收三个指定架构的正式签名 APK 和正式签名 RPK。发布后更新本页顶部的版本号和下载链接。
 
 ```bash
-apksigner verify --print-certs app/build/app/outputs/flutter-apk/app-release.apk
+for abi in arm64-v8a armeabi-v7a x86_64; do
+  apksigner verify --print-certs "app/build/app/outputs/flutter-apk/app-$abi-release.apk"
+done
 openssl x509 -in watch/sign/release/certificate.pem -noout -fingerprint -sha256
 ```
 
