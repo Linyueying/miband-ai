@@ -1,12 +1,16 @@
 # BandAI · 小米手环助手
 
-**[下载手机端 v0.1.0（在 Assets 中选 APK）](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.0)**
+**下载手机端 v0.1.1（APK，按设备架构选一个）**
 
-**[下载手环端 v0.1.0（RPK）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.0/com.yueying.mibandai.release.0.1.0-signed.rpk)**
+- **[ARM64（arm64-v8a，推荐大多数现代手机）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.1/bandai-android-arm64-v8a-signed.apk)**
+- **[ARM32（armeabi-v7a）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.1/bandai-android-armeabi-v7a-signed.apk)**
+- **[x86_64（对应设备或模拟器）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.1/bandai-android-x86_64-signed.apk)**
 
-首次使用请安装两端。已发布的 v0.1.0 仍提供原 APK；从下一次构建起，手机端只生成按架构区分的独立 APK，每台设备只装一个，手环端仍只用一个 RPK。
+**[下载手环端 v0.1.1（RPK）](https://github.com/Linyueying/miband-ai/releases/download/v0.1.1/com.yueying.mibandai.release.0.1.1-signed.rpk)**
 
-[版本说明与校验值](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.0) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
+首次使用请安装两端。v0.1.1 起不再提供通用 APK；每台手机只需下载一种架构的 APK，手环端仍只需一个 RPK。
+
+[版本说明与全部附件](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.1) · [旧版 v0.1.0（通用 APK）](https://github.com/Linyueying/miband-ai/releases/tag/v0.1.0) · [全部版本](https://github.com/Linyueying/miband-ai/releases)
 
 在小米手环上提问和追问，Android 手机负责调用 AI 模型。手环无需单独联网。
 
@@ -208,7 +212,7 @@ BANDAI_TEST_FONT=/tmp/NotoSansSC-Regular.ttf flutter test
 | `BANDAI_KEYSTORE_PASS` | keystore 口令 |
 | `BANDAI_KEYSTORE_ALIAS` | 密钥别名，默认为 `bandai` |
 
-缺少签名材料时，常规 CI 可生成仅供编译检查的临时自签 RPK 或未签名 APK；正式标签发布直接失败。CI 核对每个 APK 的实际架构、包名、版本及签名证书；Release 只接收三个指定架构的正式签名 APK 和正式签名 RPK。发布后更新本页顶部的版本号和下载链接。
+缺少签名材料时，常规 CI 可生成仅供编译检查的临时自签 RPK 或未签名 APK；正式标签发布直接失败。CI 核对每个 APK 的实际架构、包名、版本及签名证书；Release 只接收三个指定架构的正式签名 APK 和正式签名 RPK。打发布标签前同步本页顶部的版本号和下载链接。
 
 ```bash
 for abi in arm64-v8a armeabi-v7a x86_64; do
