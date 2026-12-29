@@ -89,9 +89,7 @@ class _ConnectionCard extends StatelessWidget {
     final listening = state.listening;
     final connected = state.connected;
     final name = state.device.isEmpty ? '小米手环' : state.device;
-    final status = connected
-        ? (listening ? '正在为手环代联网' : '手环已连接，尚未监听')
-        : (state.miHealth ? '请在小米运动健康中连接手环' : '请先安装小米运动健康并配对手环');
+    final status = state.wearLinkLabel;
 
     return Material(
       color: scheme.surfaceContainerLowest,
@@ -121,13 +119,18 @@ class _ConnectionCard extends StatelessWidget {
             ),
             subtitle: Text(status),
           ),
-          if (state.lastError.isNotEmpty)
+          if (state.lastError.isNotEmpty &&
+              (!state.hasWatchAppNotDetectedError || state.watchAppNotDetected))
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
-                state.lastError,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+                state.watchAppNotDetected
+                    ? '请确认手环已安装并打开对应版本的 BandAI，再点「重新检测」。若已安装，核对双端版本与签名。'
+                    : state.lastError,
+                maxLines: state.watchAppNotDetected ? null : 2,
+                overflow: state.watchAppNotDetected
+                    ? null
+                    : TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
               ),
             ),
@@ -171,7 +174,13 @@ class _ConnectionCard extends StatelessWidget {
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
-                    child: Text(listening ? '停止监听' : '开始监听'),
+                    child: Text(
+                      listening
+                          ? '停止监听'
+                          : state.watchAppNotDetected
+                          ? '重新检测'
+                          : '开始监听',
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
