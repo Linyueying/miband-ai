@@ -1,8 +1,8 @@
 {
   "package": "com.yueying.mibandai",
   "name": "BandAI",
-  "versionName": "0.1.1",
-  "versionCode": 143,
+  "versionName": "0.1.2",
+  "versionCode": 144,
   "minPlatformVersion": 1000,
   "minAPILevel": 1,
   "icon": "/common/logo.png",
