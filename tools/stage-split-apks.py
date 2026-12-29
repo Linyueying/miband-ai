@@ -13,6 +13,22 @@ ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def verified_signer_fingerprint(report):
+    # Android Build Tools 37 changed the label for plain V3.0 signatures.
+    # Require exactly one signer and exactly one recognized certificate. Do not
+    # silently accept rotation, a source stamp, or an unknown/new report format.
+    if re.findall(r"^Number of signers: ([0-9]+)$", report, re.M) != ["1"]:
+        raise ValueError("Expected exactly one verified APK signer")
+    cert_lines = [line for line in report.splitlines() if "certificate SHA-256 digest:" in line]
+    if len(cert_lines) != 1:
+        raise ValueError("Expected exactly one verified APK signer certificate")
+    cert = re.fullmatch(r"(?:Signer #1|V3\.0 Signer:) certificate SHA-256 digest: ([0-9a-fA-F]{64})",
+                        cert_lines[0])
+    if cert is None:
+        raise ValueError("Unrecognized APK signer certificate report")
+    return cert[1].lower()
+
+
 def check_apk(path, abi, build_tools, identity, signer):
     with zipfile.ZipFile(path) as apk:
         libs = {i.filename for i in apk.infolist() if i.filename.startswith("lib/") and not i.is_dir()}
@@ -34,10 +50,12 @@ def check_apk(path, abi, build_tools, identity, signer):
         raise ValueError(f"{path.name}: package/version {actual} != {identity}")
     if signer:
         report = subprocess.check_output(
-            [build_tools / "apksigner", "verify", "--print-certs", path], text=True)
-        fingerprints = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([\da-fA-F]{64})$", report, re.M)
-        if [fp.lower() for fp in fingerprints] != [signer]:
-            raise ValueError(f"{path.name}: not signed by the configured release certificate")
+            [build_tools / "apksigner", "verify", "--verbose", "--print-certs", path], text=True)
+        fingerprint = verified_signer_fingerprint(report)
+        if fingerprint != signer:
+            raise ValueError(f"{path.name}: not signed by the configured release certificate "
+                             f"(expected SHA-256 {signer}, verified SHA-256 {fingerprint})")
+        print(f"{path.name}: verified one APK signer, SHA-256 {fingerprint}")
 
 
 def stage(src, dest, build_tools, signer):

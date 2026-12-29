@@ -228,6 +228,8 @@ jobs:
       - name: 核对并整理三个独立 APK
         run: |
           build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          echo "APK verification Build Tools: $(basename "$build_tools")"
+          python3 tools/test-stage-split-apks.py
           mode=(--unsigned-ci)
           if [[ "$apk_suffix" == signed ]]; then mode=(--signer-sha256 "$apk_signer_sha256"); fi
           python3 tools/stage-split-apks.py app/build/app/outputs/flutter-apk app/dist "$build_tools" "${mode[@]}"
