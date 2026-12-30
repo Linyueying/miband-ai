@@ -16,6 +16,7 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.Charset;
+import java.util.function.Function;
 
 /**
  * v2 架构：手环只发「这一句」，手机端负责全部业务。
@@ -43,75 +44,81 @@ public final class ChatProxy {
     private static final int MAX_ATTEMPTS = 3;    // HTTP 最多试 3 次
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
-    public static void handle(final Context ctx, final String json) {
+    public static void handle(Context ctx, String json) {
         if (ctx == null || json == null) return;
-        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-
-        String session = "s0";
-        String text = "";
-        String rid = "";
         try {
-            JSONObject o = new JSONObject(json);
-            session = o.optString("session", "s0");
-            text = o.optString("text", "").trim();
-            rid = o.optString("rid", "");
-        } catch (Throwable ignored) {
+            handle(ctx, new JSONObject(json), "");
+        } catch (org.json.JSONException ignored) {
         }
+    }
 
-        // 旧版手环不带 rid：按 4 秒桶合成一个，行为跟以前一样（4 秒内同内容只处理一次）
-        if (rid.length() == 0) rid = legacyRid(session, text);
+    static void handle(Context ctx, JSONObject request, String node) {
+        handle(ctx, request, node, ReplyDeadline::start);
+    }
 
-        if (text.length() == 0) {
-            final String empty = err(rid, 0, "空消息");
-            Outbox.put(app, rid, empty);
-            Outbox.flush(app);
-            return;
-        }
-
-        String st = Jobs.state(app, rid);
-        if (Jobs.DONE.equals(st)) {
-            String cached = Jobs.result(app, rid);
-            if (cached != null && cached.length() > 0) {
-                note(app, "↺ 同一条提问重发：重放上次的回答（不再请求）");
-                Outbox.put(app, rid, cached);
-                Outbox.flush(app);
+    static void handle(Context ctx, JSONObject request, String node,
+                       Function<Runnable, ReplyDeadline> deadlineFactory) {
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        final String session = request.optString("session", "s0");
+        final String text = request.optString("text", "").trim();
+        String id = request.optString("rid", "");
+        // 一条请求协商一次。老手环、无 rid 请求仍接收原来的整包。
+        final boolean reliable = Integer.valueOf(1).equals(request.opt("delivery"))
+                && id.matches("[a-zA-Z0-9._-]{1,96}");
+        final String rid = id.isEmpty() ? legacyRid(session, text) : id;
+        Jobs.Claim claim = Jobs.claim(app, rid, session, node);
+        switch (claim.action) {
+            case IGNORE:
                 return;
+            case BUSY:
+                // 未接单不发 ack，让手环稍后携带原 rid 再试。
+                note(app, "手机端任务已满，等待手环重试");
+                return;
+            case REPLAY:
+                deliver(app, rid, claim.result, reliable, node);
+                return;
+            case INTERRUPTED:
+                deliver(app, rid, err(rid, 0, "手机端任务中断，请确认后重新提问"), reliable, node);
+                return;
+            case ACK:
+                ack(app, rid, node);
+                return;
+            case START:
+                break;
+        }
+        ack(app, rid, node);
+        ReplyDeadline deadline = deadlineFactory.apply(() -> finishReply(app, rid,
+                err(rid, 0, "手机端请求超时，请确认后重新提问"), reliable, node));
+        new Thread(() -> {
+            String res;
+            try {
+                if (text.isEmpty()) res = err(rid, 0, "空消息");
+                else if (!Jobs.awaitWrites(app)) res = err(rid, 0, "手机端无法保存任务");
+                else if (!deadline.open()) return;
+                else res = perform(app, rid, session, text, deadline);
+            } catch (Throwable t) {
+                res = err(rid, 0, "手机端异常: " + t);
             }
-        }
-        if (Jobs.RUNNING.equals(st)) {
-            note(app, "… 同一条提问重发：仍在请求，补发确认");
-            ack(app, rid);
-            return;
-        }
+            if (res != null && deadline.finishByWorker()) finishReply(app, rid, res, reliable, node);
+        }, "BandAI-chat").start();
+    }
 
-        if (!Jobs.begin(app, rid, session, text)) {
-            ack(app, rid);
-            return;
+    private static void finishReply(Context app, String rid, String res, boolean reliable, String node) {
+        if (reliable && res.length() > ReplyFrames.MAX_CHARS) {
+            res = err(rid, 0, "回答过长，请缩小问题范围后重试");
         }
-        ack(app, rid);
+        Jobs.finish(app, rid, res);
+        deliver(app, rid, res, reliable, node);
+    }
 
-        final String fRid = rid;
-        final String fSession = session;
-        final String fText = text;
-        new Thread(new Runnable() {
-            public void run() {
-                String res;
-                try {
-                    res = perform(app, fRid, fSession, fText);
-                } catch (Throwable t) {
-                    res = err(fRid, 0, "手机端异常: " + t);
-                }
-                Jobs.finish(app, fRid, res);
-                Outbox.put(app, fRid, res);
-                Outbox.flush(app);
-                Jobs.prune(app);
-            }
-        }).start();
+    private static void deliver(Context app, String rid, String res, boolean reliable, String node) {
+        Outbox.put(app, rid, res, reliable, node);
+        Outbox.flush(app);
     }
 
     // ---------- 主流程 ----------
 
-    private static String perform(Context ctx, String rid, String session, String text) {
+    private static String perform(Context ctx, String rid, String session, String text, ReplyDeadline deadline) {
         JSONObject p = defaultProvider(ctx);
         if (p == null) {
             failLog(ctx, text, "", 0, "手机端还没配供应商");
@@ -168,25 +175,27 @@ public final class ChatProxy {
         }
 
         long reqStart = System.currentTimeMillis();
-        Hit hit = fetch(ctx, url, key, body);
+        Hit hit = fetch(ctx, url, key, body, deadline);
         int totalBytes = hit.bytes;
 
         // 400 降级：请求里带了思考字段、网关却不认这个字段（400 = 请求被拒、没有推理也就没有计费），
         // 去掉 thinking / reasoning_effort 重新组包，重试一次。成功就正常回话。
         // 只认 400、只试一次；5xx/429 的重试仍然只在 fetch() 里，这里不扩大。
         // 第二次还是 400 就走下面统一那段照原样报错（不吞错误）。
-        if (hit.code == 400 && hasThinkField) {
+        if (hit.code == 400 && hasThinkField && deadline.open()) {
             try {
                 JSONObject plain = new JSONObject(body);
                 plain.remove("thinking");
                 plain.remove("reasoning_effort");
                 note(ctx, "网关不认思考参数，已去掉后重试");
-                hit = fetch(ctx, url, key, plain.toString());
+                hit = fetch(ctx, url, key, plain.toString(), deadline);
                 totalBytes += hit.bytes;
             } catch (Throwable ignored) {
                 // 组包失败就保留第一次的 400，按原样报错
             }
         }
+        // 最后一次 HTTP 已返回才能占住最终完成权，超时后的晚到内容不得再写历史或回包。
+        if (!deadline.finishByWorker()) return null;
         long elapsedMs = Math.max(0L, System.currentTimeMillis() - reqStart);
 
         if (hit.code >= 400 || hit.raw == null) {
@@ -255,15 +264,16 @@ public final class ChatProxy {
      * 连接/写请求阶段就挂（连不上 / DNS / 路由 / 握手 / 连接被重置）和网关级 429/502/503/504。
      * 请求体已经发完之后的失败（读超时、读一半断开）不重试 —— 服务端很可能已经跑完并计费了。
      */
-    private static Hit fetch(Context ctx, String url, String key, String body) {
+    private static Hit fetch(Context ctx, String url, String key, String body, ReplyDeadline deadline) {
         Hit last = null;
         int totalBytes = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        for (int attempt = 0; attempt < MAX_ATTEMPTS && deadline.open(); attempt++) {
             if (attempt > 0) {
                 sleep(attempt == 1 ? 1500 : 3500);
                 note(ctx, "↻ 网络不好，重试第 " + attempt + " 次");
             }
-            Hit h = once(url, key, body);
+            if (!deadline.open()) break;
+            Hit h = once(url, key, body, deadline);
             totalBytes += h.bytes;
             h.bytes = totalBytes;
             if (h.raw != null && h.code > 0 && h.code < 400) return h;
@@ -275,11 +285,15 @@ public final class ChatProxy {
         return last != null ? last : new Hit();
     }
 
-    private static Hit once(String url, String key, String body) {
+    private static Hit once(String url, String key, String body, ReplyDeadline deadline) {
         Hit h = new Hit();
         HttpURLConnection conn = null;
+        Runnable abort = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
+            HttpURLConnection active = conn;
+            abort = active::disconnect;
+            if (!deadline.attach(abort)) return h;
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(12000);
@@ -287,8 +301,10 @@ public final class ChatProxy {
             conn.setRequestProperty("Content-Type", "application/json");
             if (key.length() > 0) conn.setRequestProperty("Authorization", "Bearer " + key);
             conn.setRequestProperty("Connection", "close");
+            if (!deadline.open()) return h;
             conn.connect();
             byte[] reqBytes = body.getBytes(UTF8);
+            if (!deadline.open()) return h;
             OutputStream os = conn.getOutputStream();
             os.write(reqBytes);
             os.flush();
@@ -297,7 +313,7 @@ public final class ChatProxy {
             h.phase = "read";
             h.code = conn.getResponseCode();
             InputStream is = h.code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            h.raw = read(is);
+            h.raw = read(is, deadline);
             if (h.raw != null && h.raw.length() > 0) h.bytes += h.raw.getBytes(UTF8).length;
             if (h.code >= 400 && (h.raw == null || h.raw.length() == 0)) h.err = "HTTP " + h.code;
         } catch (UnknownHostException e) {
@@ -314,6 +330,8 @@ public final class ChatProxy {
             try {
                 if (conn != null) conn.disconnect();
             } catch (Throwable ignored) {
+            } finally {
+                if (abort != null) deadline.detach(abort);
             }
         }
         return h;
@@ -478,13 +496,13 @@ public final class ChatProxy {
         }
     }
 
-    private static String read(InputStream is) {
+    private static String read(InputStream is, ReplyDeadline deadline) {
         if (is == null) return "";
         try {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int n;
-            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            while (deadline.open() && (n = is.read(buf)) > 0) bos.write(buf, 0, n);
             is.close();
             return new String(bos.toByteArray(), UTF8);
         } catch (Throwable t) {
@@ -501,12 +519,12 @@ public final class ChatProxy {
     }
 
     /** 收到的确认：让手环不用继续重发同一条 rid。 */
-    private static void ack(Context ctx, String rid) {
+    private static void ack(Context ctx, String rid, String node) {
         try {
             JSONObject o = new JSONObject();
             o.put("type", "chat_ack");
             o.put("rid", rid);
-            PushHelper.pushRaw(ctx, o.toString(), null);
+            com.yueying.bandai_clean.XmsLink.sendTo(ctx, node, o.toString(), null);
         } catch (Throwable ignored) {
         }
     }

@@ -78,7 +78,7 @@
 <script>
 import interconnect from '@system.interconnect'
 import storage from '@system.storage'
-import { hello, chatReq, clearCtx, pong, normalize, readRes, readHello, readAck, draftBlocks } from '../../common/proto.js'
+import { hello, chatReq, pong, normalize, acceptReply, replayAck, readHello, readAck, draftBlocks } from '../../common/proto.js'
 
 // ---------- 折行：212 设计宽、左右各 14 内边距，正文 184px；15px 汉字一行 12 个 ----------
 const LINE_W = 168   // 保守折行：184px 正文区里 15px 汉字最多 12 个，留 16px 余量按 11 个字算（宁可提前换行也不能溢出）
@@ -99,7 +99,16 @@ function draftCharWidth (c) {
 const ACK_WAIT = 6000         // 发出去 6 秒没收到 chat_ack 就当没送到，重发同一个 rid
 const FAST_RESEND = 4         // 前 4 次快速重发（6 秒一次）
 const SLOW_RESEND = 15000     // 之后每 15 秒再试
-const DEADLINE = 180000       // 总等待上限（手机端读超时 110 秒 + 重试余量）
+const DEADLINE = 180000       // 等回答（手机端读超时 110 秒 + 重试余量）
+const PART_WAIT = 45000       // 只有确实收到新片，才给后续分片再留 45 秒
+const HARD_LIMIT = 360000     // 最慢也要在 6 分钟内结束本次传输
+const MAX_SENDS = 24          // 快速断连/重连不能耗尽手环电量
+const PROBE_TIMEOUT = 4000
+const CHIPS_CACHE = 'chips_v2'
+
+function newSession () {
+  return 's' + Date.now() + '-' + Math.floor(Math.random() * 1000000)
+}
 
 // v2：手环只管「显示 + 发一句」，上下文 / 系统提示词 / key / 思考档都在手机端
 export default {
@@ -125,35 +134,63 @@ export default {
     session: '',
     ready: false,
     online: false,
-    // 未完成的一条提问：{ rid, text, at, lastSend, sends, acked }
+    // 只允许一条在途提问，重发沿用同一 rid 和 session
     pend: {},
     seq: 0,
-    seenCount: 0
+    seenOrder: []
   },
 
   onInit () {
     const self = this
+    self.closed = false
     self.seen = {}
+    self.partial = null
     self.list = []
     self.pend = {}
     // 每次进页面 = 一条新会话：这是唯一的「开新对话」方式（退出快应用重进）。
     // 断连重连、弱网重发都不换 session，所以上下文在整个进程里一直延续。
-    self.session = 's' + Date.now() + '-' + (Date.now() % 997)
+    self.session = newSession()
     // 先读本地缓存再首屏：手环重启不用等手机端，短语也在
     self.loadChipsCache()
-    try { self.bind() } catch (e) { self.setStatus('无通信能力') }
-    setTimeout(function () {
-      if (self.status === '启动中') self.setStatus(self.online ? '已连接手机' : '等手机端')
+    self.probe()
+    self.hbTimer = setInterval(function () {
+      if (self.online) self.probe()
+    }, 30000)
+    self.startTimer = setTimeout(function () {
+      self.startTimer = null
+      if (!self.closed && self.status === '启动中') self.setStatus(self.online ? '已连接手机' : '等手机端')
     }, 3000)
   },
 
+  onShow () {
+    // 息屏时系统可能挂起定时器，回来时先核对截止时间。
+    if (this.hasPend()) this.tickPending()
+    this.probe()
+  },
+
   onDestroy () {
+    this.closed = true
     this.stopThinking()
     this.stopKick()
-    if (this.helloTimer) clearTimeout(this.helloTimer)
-    if (this.probeTimer) clearTimeout(this.probeTimer)
-    if (this.hbTimer) clearInterval(this.hbTimer)
+    this.cancelProbe()
+    if (this.hbTimer != null) clearInterval(this.hbTimer)
+    if (this.helloTimer != null) clearTimeout(this.helloTimer)
+    if (this.startTimer != null) clearTimeout(this.startTimer)
+    if (this.scrollTimer != null) clearTimeout(this.scrollTimer)
+    if (this.draftTimer != null) clearTimeout(this.draftTimer)
+    this.partial = null
+    this.pend = {}
+    // 系统可复用同一个 interconnect 实例，别覆盖新页面已经接管的监听。
+    const conn = this.conn
     this.conn = null
+    try {
+      if (conn && conn.onmessage === this.receiver) {
+        conn.onmessage = null
+        conn.onopen = null
+        conn.onclose = null
+        conn.onerror = null
+      }
+    } catch (e) {}
   },
 
   // ---------- 快捷短语本地缓存（固化在手环，握手只比版本号） ----------
@@ -164,32 +201,20 @@ export default {
     return ''
   },
 
-  // 先读缓存再首屏；模拟器/旧固件没有 storage 就吞掉异常，退化成 demo 三条
+  // 短语与版本一起存取。旧版分开存储的两项可能不匹配，升级后首次握手全量同步。
   loadChipsCache () {
     const self = this
     try {
       storage.get({
-        key: 'chips',
+        key: CHIPS_CACHE,
         success: function (d) {
+          if (self.closed || self.chipsFromPhone) return
           try {
-            const raw = self.readStoreValue(d)
-            if (!raw) return
-            // 手机端已经推过新短语了，就别拿旧缓存盖回去
-            if (self.chipsFromPhone) return
-            const arr = JSON.parse(raw)
-            if (arr instanceof Array) self.chips = arr
-          } catch (e) {}
-        },
-        fail: function () {}
-      })
-    } catch (e) {}
-    try {
-      storage.get({
-        key: 'chips_cfg',
-        success: function (d) {
-          try {
-            const raw = self.readStoreValue(d)
-            if (raw && !self.chipsCfg) self.chipsCfg = String(raw)
+            const cache = JSON.parse(self.readStoreValue(d))
+            if (!cache || typeof cache.cfg !== 'string' || !Array.isArray(cache.chips)) return
+            if (!cache.chips.every(function (c) { return typeof c === 'string' && c })) return
+            self.chips = cache.chips
+            self.chipsCfg = cache.cfg
           } catch (e) {}
         },
         fail: function () {}
@@ -197,15 +222,10 @@ export default {
     } catch (e) {}
   },
 
-  // 落盘 chips(JSON 字符串) + chips_cfg：失败只影响下次启动，不影响当前显示
   saveChipsCache (chips, cfg) {
-    const json = JSON.stringify(chips instanceof Array ? chips : [])
-    const ver = cfg || ''
     try {
-      storage.set({ key: 'chips', value: json, success: function () {}, fail: function () {} })
-    } catch (e) {}
-    try {
-      storage.set({ key: 'chips_cfg', value: ver, success: function () {}, fail: function () {} })
+      const value = JSON.stringify({ chips: chips, cfg: cfg })
+      storage.set({ key: CHIPS_CACHE, value: value, success: function () {}, fail: function () {} })
     } catch (e) {}
   },
 
@@ -227,126 +247,172 @@ export default {
   // ---------- 连接（断了自己长回来） ----------
   bind () {
     const self = this
-    if (self.conn) return
-    self.conn = interconnect.instance()
-    // 连接是系统自动建立的，我们只负责「开门就重新握手」，不创建也不销毁
-    self.conn.onopen = function () { self.onLinkUp() }
-    self.conn.onclose = function (d) {
-      self.onLinkDown('断开 ' + ((d && d.code) || ''))
-    }
-    self.conn.onerror = function (d) {
-      self.onLinkDown('错误 ' + ((d && d.code) || ''))
-    }
-    self.conn.onmessage = function (m) { self.onMessage(m) }
-    self.probe()
-    // 30 秒一次状态巡检：断连时 onclose 不一定来，主动问最靠谱
-    if (self.hbTimer) clearInterval(self.hbTimer)
-    self.hbTimer = setInterval(function () { self.probe() }, 30000)
+    const conn = interconnect.instance()
+    self.receiver = function (m) { if (self.conn === conn) self.onMessage(m) }
+    conn.onopen = function () { if (self.conn === conn) self.onLinkUp() }
+    conn.onclose = conn.onerror = function () { if (self.conn === conn) self.onLinkDown() }
+    conn.onmessage = self.receiver
+    self.conn = conn
+  },
+
+  // 重新连接时恢复当前进度，避免旧的「等重连」状态一直留在屏幕上。
+  showProgress () {
+    if (this.partial) this.setStatus('接收中 ' + this.partial.parts.length + '/' + this.partial.n)
+    else if (this.hasPend() && this.pend.acked) this.setStatus('手机端已收到，等回答')
+    else this.setStatus('已连接手机')
+  },
+
+  // 当前连接上收到有效帧后，之前发出的状态查询和发送失败回调都已过时。
+  markOnline () {
+    if (!this.online) this.showProgress()
+    this.cancelProbe()
+    this.lastWrite = null
+    this.probeDelay = 1000
+    this.online = true
   },
 
   onLinkUp () {
-    const self = this
-    self.probeDelay = 1000
-    self.online = true
-    self.ready = false
-    self.helloTries = 0
-    self.setStatus('已连接手机')
-    self.sayHello()
-    if (self.hasPend()) self.resumePending()
+    if (this.closed) return
+    this.cancelProbe()
+    if (this.online) return
+    this.online = true
+    this.lastWrite = null
+    this.ready = false
+    this.helloTries = 0
+    this.showProgress()
+    this.sayHello()
+    this.tickPending(true)
   },
 
-  onLinkDown (why) {
-    const self = this
-    if (self.online) {
-      self.online = false
-      self.ready = false
-      self.setStatus(self.hasPend() ? '断连，等重连…' : '手机已断开')
+  onLinkDown () {
+    if (this.closed) return
+    this.lastWrite = null
+    if (this.helloTimer != null) clearTimeout(this.helloTimer)
+    this.helloTimer = null
+    if (this.online) {
+      this.online = false
+      this.ready = false
+      this.setStatus(this.hasPend() ? '断连，等重连…' : '手机已断开')
     }
-    self.scheduleProbe()
+    // 有新的断连事件时，旧查询即使稍后报告在线也不再可信。
+    if (this.probing) this.cancelProbe()
+    this.scheduleProbe()
   },
 
-  // 断连后按 1s → 2s → 4s → 8s 探测，最长 8 秒一次，永不放弃
+  cancelProbe () {
+    if (this.probeTimer != null) clearTimeout(this.probeTimer)
+    if (this.probing) clearTimeout(this.probing.timer)
+    this.probeTimer = null
+    this.probing = null
+  },
+
+  // 断连后按 1s → 2s → 4s → 8s 探测，空闲时放宽到 30s。
   scheduleProbe () {
     const self = this
-    if (self.probeTimer) return
-    const d = self.probeDelay || 1000
-    self.probeTimer = setTimeout(function () {
+    if (self.closed || self.probeTimer != null || self.probing) return
+    const delay = self.probeDelay || 1000
+    self.probeDelay = Math.min(delay * 2, self.hasPend() ? 8000 : 30000)
+    const timer = setTimeout(function () {
+      if (timer !== self.probeTimer || self.closed) return
       self.probeTimer = null
       self.probe()
-      self.probeDelay = Math.min((self.probeDelay || 1000) * 2, 8000)
-    }, d)
+    }, delay)
+    self.probeTimer = timer
   },
 
   probe () {
     const self = this
-    if (self.probing) return
-    if (!self.conn) { self.scheduleProbe(); return }
-    self.probing = true
+    if (self.closed || self.probing) return
+    self.cancelProbe()
+    // 个别固件的 getReadyState 既不成功也不失败。每轮只允许一个回调生效。
+    const attempt = {}
+    self.probing = attempt
+    const finish = function (d) {
+      if (self.probing !== attempt) return
+      self.cancelProbe()
+      if (d && d.status === 1) {
+        if (!self.online) self.onLinkUp()
+        else if (!self.ready && self.helloTimer == null) self.sayHello()
+      } else {
+        self.onLinkDown()
+      }
+    }
+    const unavailable = function () {
+      if (self.probing !== attempt) return
+      finish()
+      // 状态接口报错或挂起时，消息通道仍可能可用，按探测间隔尝试一次握手。
+      self.post(hello(self.chipsCfg || ''))
+    }
+    attempt.timer = setTimeout(unavailable, PROBE_TIMEOUT)
     try {
-      self.conn.getReadyState({
-        success: function (d) {
-          self.probing = false
-          if (d && d.status === 1) {
-            if (!self.online) self.onLinkUp()
-            else if (!self.ready) self.sayHello()
-          } else {
-            self.onLinkDown('状态 ' + ((d && d.status) || '?'))
-          }
-        },
-        fail: function () {
-          self.probing = false
-          self.onLinkDown('getReadyState 失败')
-        }
-      })
+      if (!self.conn) self.bind()
+      self.conn.getReadyState({ success: finish, fail: unavailable })
     } catch (e) {
-      self.probing = false
-      self.onLinkDown('getReadyState 异常')
+      unavailable()
     }
   },
 
-  // 手环只问一句 hello；没回就每 4s 再问（推送是一帧，丢了不补）
   sayHello () {
     const self = this
-    if (!self.conn) return
-    self.helloTries = (self.helloTries || 0) + 1
-    // 带上手里的配置版本号：一致的话手机端只回「没变」，不再整包推送短语
-    self.post(hello(self.chipsCfg || ''))
-    if (self.helloTimer) clearTimeout(self.helloTimer)
-    if (!self.ready && self.helloTries < 25) {
-      self.helloTimer = setTimeout(function () {
-        if (!self.ready) self.sayHello()
-      }, 4000)
+    if (!self.conn || !self.online || self.helloTimer != null) return
+    const retry = function (delay) {
+      const timer = setTimeout(function () {
+        if (timer !== self.helloTimer || self.closed) return
+        self.helloTimer = null
+        self.sayHello()
+      }, delay)
+      self.helloTimer = timer
     }
+    // 重复开关链路也要给上次握手留出回包窗口。
+    const now = Date.now()
+    const age = now - self.lastHelloAt
+    if (age >= 0 && age < 2000) {
+      retry(2000 - age)
+      return
+    }
+    self.lastHelloAt = now
+    self.helloTries = (self.helloTries || 0) + 1
+    // 没有回应时快速握手三次，然后交给 30 秒巡检。先安装定时器以兼容同步回调。
+    if (self.helloTries < 3) retry(4000)
+    self.post(hello(self.chipsCfg || ''))
   },
 
-  // 所有发送都走这里：带 success/fail 回调，失败立刻标记断连并开始重连
+  // send 成功只代表交给系统，交付仍以业务回执为准。旧发送的迟到失败不能拆掉新连接。
   post (obj) {
     const self = this
-    if (!this.conn) return false
-    let ok = true
-    try {
-      this.conn.send({
-        data: obj,
-        success: function () {},
-        fail: function (d, code) {
-          ok = false
-          self.onLinkDown('发送失败 ' + (code || (d && d.code) || ''))
-        }
-      })
-    } catch (e) {
-      ok = false
-      self.onLinkDown('发送异常')
+    if (self.closed || !self.conn) return
+    const write = {}
+    self.lastWrite = write
+    const fail = function () {
+      if (self.lastWrite !== write || self.closed) return
+      self.lastWrite = null
+      // 收件回执丢失由手机重传触发再次确认，保留已显示的答案和已收片。
+      if (obj.type === 'res_ack') self.probe()
+      else self.onLinkDown()
     }
-    return ok
+    try {
+      self.conn.send({
+        data: obj,
+        success: function () {
+          if (self.lastWrite === write) self.lastWrite = null
+        },
+        fail: fail
+      })
+    } catch (e) { fail() }
   },
 
   // ---------- 消息 ----------
   onMessage (m) {
+    if (this.closed) return
     const msg = normalize(m && m.data)
     if (!msg) return
 
     // 手机端探活：回一条 pong 就够
-    if (msg.type === 'phone_ping') { this.post(pong()); return }
+    if (msg.type === 'phone_ping') {
+      this.markOnline()
+      this.post(pong())
+      return
+    }
     if (msg.type === 'pong') return
 
     const hi = readHello(msg)
@@ -360,50 +426,73 @@ export default {
         this.chipsCfg = hi.cfg || ''
         this.chipsFromPhone = true
         this.saveChipsCache(hi.chips, this.chipsCfg)
-      } else if (hi.cfg) {
-        // 版本一致：只记一下（手机端可能换了构建号）
-        this.chipsCfg = hi.cfg
       }
-      if (this.helloTimer) clearTimeout(this.helloTimer)
-      this.online = true
-      this.setStatus(hi.ready ? '已连接手机' : '手机端没配供应商')
-      if (this.hasPend()) this.resumePending()
+      if (this.helloTimer != null) clearTimeout(this.helloTimer)
+      this.helloTimer = null
+      const reconnected = !this.online
+      this.markOnline()
+      if (this.hasPend()) {
+        if (reconnected) this.tickPending(true)
+      } else if (!hi.ready || this.status === '手机端没配供应商') {
+        this.setStatus(hi.ready ? '已连接手机' : '手机端没配供应商')
+      } else {
+        this.meta() // 迟到的握手回包不能覆盖上一条的错误或裁剪提示
+      }
       return
     }
 
+    // 息屏后迟到的回包可能比超时定时器先执行。
+    if (this.hasPend() && this.pend.rid === msg.rid && Date.now() >= this.pend.expires) {
+      this.giveUp()
+      return
+    }
     const ack = readAck(msg)
     if (ack) {
-      if (this.hasPend() && ack.rid && ack.rid === this.pend.rid) {
+      if (this.hasPend() && ack.rid === this.pend.rid) {
+        this.markOnline()
         this.pend.acked = true
-        this.setStatus('手机端已收到，等回答')
+        this.showProgress()
       }
       return
     }
 
-    const r = readRes(msg)
-    if (r) {
-      // 只认当前会话的回答：重进之后是新会话，旧会话晚到的答案不该冒出来
-      if (r.rid && r.rid.indexOf(this.session + '-') !== 0) return
-      // 同一条 rid 只显示一次：手机端补发 / 重连重放都靠这个兜住
-      if (r.rid && this.seen[r.rid]) return
-      if (r.rid) {
-        this.seen[r.rid] = 1
-        this.seenCount = (this.seenCount || 0) + 1
-        if (this.seenCount > 40) { this.seen = {}; this.seenCount = 0 }
-      }
-      const mine = this.hasPend() && (!r.rid || r.rid === this.pend.rid)
-      if (mine) {
-        this.pend = {}
-        this.stopKick()
-        this.stopThinking()
-      }
+    // 已经处理过的回答只补回执。丢的是回执时，手机端仍会重传原片。
+    if (typeof msg.rid !== 'string') return
+    const seen = this.seen[msg.rid]
+    if (typeof seen === 'number') {
+      this.confirm(msg.rid, replayAck(msg, seen))
+      return
+    }
+    if (!this.hasPend()) return
+    const p = this.pend
+    const reply = acceptReply(msg, p.rid, this.partial)
+    if (!reply) return
+    this.markOnline()
+    if (reply.result) {
+      const r = reply.result
       if (r.ok) {
-        this.pushMsg('ai', r.text)
-        this.setStatus('完成')
+        const clipped = this.pushMsg('ai', r.text)
+        this.setStatus(clipped ? '仅显示回答末尾' : '完成')
       } else {
         this.setStatus('失败 ' + (r.code ? r.code + ' ' : '') + (r.msg || ''))
       }
+      // 先完成展示和去重，再发最终回执，兼容同步送达/重入。
+      this.seen[p.rid] = reply.next
+      this.seenOrder.push(p.rid)
+      if (this.seenOrder.length > 40) delete this.seen[this.seenOrder.shift()]
+      this.finishPending()
+    } else if (!this.partial || reply.next > this.partial.parts.length) {
+      this.partial = reply.partial
+      p.acked = true
+      p.progressAt = Date.now()
+      p.expires = Math.min(p.at + HARD_LIMIT, Math.max(p.expires, p.progressAt + PART_WAIT))
+      this.showProgress()
     }
+    this.confirm(p.rid, reply.next)
+  },
+
+  confirm (rid, next) {
+    if (next > 0) this.post({ type: 'res_ack', rid: rid, next: next })
   },
 
   // ---------- 交互 ----------
@@ -430,6 +519,8 @@ export default {
 
   // 只清屏幕；上下文还在（清屏不换会话，断连重连也不换）
   clearAll () {
+    if (this.scrollTimer != null) clearTimeout(this.scrollTimer)
+    this.scrollTimer = null
     this.list = []
     this.scrollTop = 0
     this.setStatus('已清屏')
@@ -442,14 +533,18 @@ export default {
   send () {
     const self = this
     const text = (this.input || '').trim()
-    if (!text) return
+    if (self.closed || !text) return
     if (self.hasPend()) { self.setStatus('上一条还在等回包'); return }
-    if (!self.session) self.session = 's' + Date.now()
+    if (!self.session) self.session = newSession()
 
-    const rid = self.session + '-' + (++self.seq) + '-' + (Date.now() % 100000)
-    self.pend = { rid: rid, text: text, at: Date.now(), lastSend: Date.now(), sends: 1, acked: false }
+    const now = Date.now()
+    const rid = self.session + '-' + (++self.seq) + '-' + (now % 100000)
+    self.partial = null
+    self.pend = { rid: rid, text: text, at: now, expires: now + DEADLINE, lastSend: 0, sends: 0, acked: false }
 
     // 先把草稿区收干净，再 pushMsg（pushMsg 会把新消息顶到可见处）
+    if (self.draftTimer != null) clearTimeout(self.draftTimer)
+    self.draftTimer = null
     self.input = ''
     self.draftList = []
     self.draftOpen = false
@@ -457,69 +552,65 @@ export default {
     self.pushMsg('user', text)
     self.kb = false
     self.startThinking()
-    self.deliver()
     self.kick()
+    if (self.online) self.deliver()
+    else {
+      self.setStatus('断连，等重连…')
+      self.probeDelay = 1000
+      self.probe()
+    }
   },
 
-  // 把当前 pending 这条（同一 rid）再发一次：手机端幂等，重发不会重复请求
   deliver () {
-    const self = this
-    if (!self.hasPend()) return
-    self.pend.lastSend = Date.now()
-    const ok = self.post(chatReq(self.session, self.pend.text, self.pend.rid))
-    if (!ok) {
-      self.setStatus('断连，等重连…')
-      self.probe()
-    } else if (!self.pend.acked) {
-      self.setStatus('正在发送…')
+    if (!this.online || !this.hasPend()) return
+    const p = this.pend
+    if (p.sends >= MAX_SENDS) return
+    p.lastSend = Date.now()
+    p.sends++
+    if (!p.acked) {
+      this.setStatus(p.sends > FAST_RESEND ? '弱网重试 ' + (p.sends - 1) + ' 次' : '正在发送…')
     }
+    this.post(chatReq(this.session, p.text, p.rid))
   },
 
   kick () {
     const self = this
-    if (self.kickTimer) clearInterval(self.kickTimer)
+    if (self.kickTimer != null) clearInterval(self.kickTimer)
     self.kickTimer = setInterval(function () { self.tickPending() }, 2000)
   },
 
   stopKick () {
-    if (this.kickTimer) {
+    if (this.kickTimer != null) {
       clearInterval(this.kickTimer)
       this.kickTimer = null
     }
   },
 
-  tickPending () {
-    const self = this
-    if (!self.hasPend()) { self.stopKick(); return }
+  tickPending (reconnected) {
+    if (!this.hasPend()) { this.stopKick(); return }
     const now = Date.now()
-    const p = self.pend
-    if (now - p.at > DEADLINE) { self.giveUp(); return }
-    // 已经确认收到、但回答迟迟不来（手机端崩了 / 答案帧丢了）：隔 20 秒再问一次，
-    // 手机端对同一个 rid 是幂等的（有答案就重放，还在跑就再 ack 一次）
-    const wait = p.acked ? 20000 : (p.sends <= FAST_RESEND ? ACK_WAIT : SLOW_RESEND)
-    if (now - p.lastSend < wait) return
-    p.sends = (p.sends || 1) + 1
-    if (!self.online) self.probe()
-    self.deliver()
-    if (!p.acked && p.sends > FAST_RESEND) self.setStatus('弱网重试 ' + (p.sends - 1) + ' 次')
+    const p = this.pend
+    if (now >= p.expires || now < p.at) { this.giveUp(); return }
+    if (!this.online) return // 离线交给探测器，避免各条定时器同时打链路
+    // 已经确认或正在收片时，连续 20 秒无进展才请求重放。
+    // 重连可提早补投，但同样要退避，保留已收片和确认状态。
+    let wait = p.sends <= FAST_RESEND ? ACK_WAIT : SLOW_RESEND
+    if (reconnected) wait = p.sends <= FAST_RESEND ? 3000 : SLOW_RESEND
+    else if (p.acked) wait = 20000
+    if (p.sends && now - Math.max(p.lastSend, p.progressAt || 0) < wait) return
+    this.deliver()
   },
 
-  // 链路回来了：把没结果的提问带同一个 rid 再发一次
-  resumePending () {
-    const self = this
-    if (!self.hasPend()) return
-    // 刚发过就别重复发（onopen 和 hello_ack 可能前后脚到）
-    if (Date.now() - (self.pend.lastSend || 0) < 3000) return
-    self.pend.acked = false
-    self.startThinking()
-    self.deliver()
-    self.kick()
-  },
-
-  giveUp () {
+  finishPending () {
     this.stopKick()
     this.stopThinking()
     this.pend = {}
+    this.partial = null
+    this.lastWrite = null
+  },
+
+  giveUp () {
+    this.finishPending()
     this.setStatus('超时 请重发')
   },
 
@@ -529,7 +620,7 @@ export default {
     const self = this
     this.thinking = true
     this.thinkText = 'AI 正在思考…'
-    if (this.thinkTimer) clearInterval(this.thinkTimer)
+    if (this.thinkTimer != null) clearInterval(this.thinkTimer)
     const dots = ['…', '·', '··', '···']
     let n = 0
     this.thinkTimer = setInterval(function () {
@@ -539,7 +630,7 @@ export default {
   },
 
   stopThinking () {
-    if (this.thinkTimer) {
+    if (this.thinkTimer != null) {
       clearInterval(this.thinkTimer)
       this.thinkTimer = null
     }
@@ -573,7 +664,13 @@ export default {
     const self = this
     const tick = function () { self.draftTop = self.draftTop === 99999 ? 99998 : 99999 }
     tick()
-    setTimeout(tick, 200)
+    if (self.draftTimer != null) clearTimeout(self.draftTimer)
+    const timer = setTimeout(function () {
+      if (timer !== self.draftTimer || self.closed) return
+      self.draftTimer = null
+      tick()
+    }, 200)
+    self.draftTimer = timer
   },
 
   pushMsg (role, text) {
@@ -592,8 +689,11 @@ export default {
       cut++
     }
     if (cut > 0) arr = arr.slice(cut)
+    // 清掉旧对话不算截断。只有本条也被裁掉开头才提示用户。
+    const clipped = cut > this.list.length
     this.list = arr
     this.toBottom()
+    return clipped
   },
 
   toBottom () {
@@ -601,7 +701,13 @@ export default {
     // scroll-top 绑定要“值真的变了”才会触发滚动，所以两个大值来回切
     const tick = function () { self.scrollTop = self.scrollTop === 99999 ? 99998 : 99999 }
     tick()
-    setTimeout(tick, 200)
+    if (self.scrollTimer != null) clearTimeout(self.scrollTimer)
+    const timer = setTimeout(function () {
+      if (timer !== self.scrollTimer || self.closed) return
+      self.scrollTimer = null
+      tick()
+    }, 200)
+    self.scrollTimer = timer
   },
 
   setStatus (s) { this.status = s; this.meta() },
