@@ -43,70 +43,64 @@ public final class ChatProxy {
     private static final int MAX_ATTEMPTS = 3;    // HTTP 最多试 3 次
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
-    public static void handle(final Context ctx, final String json) {
+    public static void handle(Context ctx, String json) {
         if (ctx == null || json == null) return;
-        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-
-        String session = "s0";
-        String text = "";
-        String rid = "";
         try {
-            JSONObject o = new JSONObject(json);
-            session = o.optString("session", "s0");
-            text = o.optString("text", "").trim();
-            rid = o.optString("rid", "");
-        } catch (Throwable ignored) {
+            handle(ctx, new JSONObject(json), "");
+        } catch (org.json.JSONException ignored) {
         }
+    }
 
-        // 旧版手环不带 rid：按 4 秒桶合成一个，行为跟以前一样（4 秒内同内容只处理一次）
-        if (rid.length() == 0) rid = legacyRid(session, text);
-
-        if (text.length() == 0) {
-            final String empty = err(rid, 0, "空消息");
-            Outbox.put(app, rid, empty);
-            Outbox.flush(app);
-            return;
-        }
-
-        String st = Jobs.state(app, rid);
-        if (Jobs.DONE.equals(st)) {
-            String cached = Jobs.result(app, rid);
-            if (cached != null && cached.length() > 0) {
-                note(app, "↺ 同一条提问重发：重放上次的回答（不再请求）");
-                Outbox.put(app, rid, cached);
-                Outbox.flush(app);
+    static void handle(Context ctx, JSONObject request, String node) {
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        final String session = request.optString("session", "s0");
+        final String text = request.optString("text", "").trim();
+        String id = request.optString("rid", "");
+        // 一条请求协商一次。老手环、无 rid 请求仍接收原来的整包。
+        final boolean reliable = Integer.valueOf(1).equals(request.opt("delivery"))
+                && id.matches("[a-zA-Z0-9._-]{1,96}");
+        final String rid = id.isEmpty() ? legacyRid(session, text) : id;
+        Jobs.Claim claim = Jobs.claim(app, rid, session, node);
+        switch (claim.action) {
+            case IGNORE:
                 return;
+            case BUSY:
+                // 未接单不发 ack，让手环稍后携带原 rid 再试。
+                note(app, "手机端任务已满，等待手环重试");
+                return;
+            case REPLAY:
+                deliver(app, rid, claim.result, reliable, node);
+                return;
+            case INTERRUPTED:
+                deliver(app, rid, err(rid, 0, "手机端任务中断，请确认后重新提问"), reliable, node);
+                return;
+            case ACK:
+                ack(app, rid, node);
+                return;
+            case START:
+                break;
+        }
+        ack(app, rid, node);
+        new Thread(() -> {
+            String res;
+            try {
+                if (text.isEmpty()) res = err(rid, 0, "空消息");
+                else if (!Jobs.awaitWrites(app)) res = err(rid, 0, "手机端无法保存任务");
+                else res = perform(app, rid, session, text);
+            } catch (Throwable t) {
+                res = err(rid, 0, "手机端异常: " + t);
             }
-        }
-        if (Jobs.RUNNING.equals(st)) {
-            note(app, "… 同一条提问重发：仍在请求，补发确认");
-            ack(app, rid);
-            return;
-        }
-
-        if (!Jobs.begin(app, rid, session, text)) {
-            ack(app, rid);
-            return;
-        }
-        ack(app, rid);
-
-        final String fRid = rid;
-        final String fSession = session;
-        final String fText = text;
-        new Thread(new Runnable() {
-            public void run() {
-                String res;
-                try {
-                    res = perform(app, fRid, fSession, fText);
-                } catch (Throwable t) {
-                    res = err(fRid, 0, "手机端异常: " + t);
-                }
-                Jobs.finish(app, fRid, res);
-                Outbox.put(app, fRid, res);
-                Outbox.flush(app);
-                Jobs.prune(app);
+            if (reliable && res.length() > ReplyFrames.MAX_CHARS) {
+                res = err(rid, 0, "回答过长，请缩小问题范围后重试");
             }
-        }).start();
+            Jobs.finish(app, rid, res);
+            deliver(app, rid, res, reliable, node);
+        }, "BandAI-chat").start();
+    }
+
+    private static void deliver(Context app, String rid, String res, boolean reliable, String node) {
+        Outbox.put(app, rid, res, reliable, node);
+        Outbox.flush(app);
     }
 
     // ---------- 主流程 ----------
@@ -501,12 +495,12 @@ public final class ChatProxy {
     }
 
     /** 收到的确认：让手环不用继续重发同一条 rid。 */
-    private static void ack(Context ctx, String rid) {
+    private static void ack(Context ctx, String rid, String node) {
         try {
             JSONObject o = new JSONObject();
             o.put("type", "chat_ack");
             o.put("rid", rid);
-            PushHelper.pushRaw(ctx, o.toString(), null);
+            com.yueying.bandai_clean.XmsLink.sendTo(ctx, node, o.toString(), null);
         } catch (Throwable ignored) {
         }
     }

@@ -84,6 +84,9 @@ CP_APP="$OUT/stub:$OUT/app:$JSON_CP:$SDK_JAR:$AJ"
 
 # 编译期用的是 android.jar，运行期用同名的最小桩（Context / SharedPreferences）
 "$JAVAC" -nowarn -encoding UTF-8 -d "$OUT/stub" "$ROOT"/test/jvm/stub/android/content/*.java
-"$JAVAC" -nowarn -encoding UTF-8 -cp "$CP_APP" -d "$OUT/test" "$ROOT/test/jvm/ReliabilityTest.java"
+"$JAVAC" -nowarn -encoding UTF-8 -cp "$CP_APP" -d "$OUT/test" "$ROOT"/test/jvm/*Test.java
 
+"$JAVA" -cp "$CP_APP:$OUT/test" com.yueying.bandai_clean.core.OutboxTest
+"$JAVA" -cp "$CP_APP:$OUT/test" com.yueying.bandai_clean.XmsLinkTest
+"$JAVA" -cp "$CP_APP:$OUT/test" com.yueying.bandai_clean.core.DeliveryTest "$REPO_ROOT/watch/test/delivery-peer.mjs"
 "$JAVA" -cp "$CP_APP:$OUT/test" ReliabilityTest

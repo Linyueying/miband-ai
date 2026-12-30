@@ -6,14 +6,14 @@
 //      "cfg":"1a2b3c4d","chips":["…"]}               手机端 cfg 与手环不一致（或手环没带）→ 带 chips
 //   ← {"type":"hello_ack","ready":true,…,"cfg":"1a2b3c4d","same":true}
 //                                                    版本一致 → 不带 chips 字段，短语用本地缓存
-//   → {"type":"chat_req","session":"s1712…","rid":"s1712…-3-91234","text":"你好"}
+//   → {"type":"chat_req","session":"s1712…","rid":"s1712…-3-91234","text":"你好","delivery":1}
 //   ← {"type":"chat_ack","rid":"…"}                        手机端收到了，正在请求
 //   ← {"type":"chat_res","rid":"…","ok":true,"text":"正文"} | {"ok":false,"code":401,"msg":"…"}
 //   → {"type":"ctx_clear","session":"s1712…"}
 //   ← {"type":"phone_ping","t":…}  →  {"type":"pong","t":…}
 //
 // rid 是这一条提问的身份证：弱网重发、断链重连都用同一个 rid，
-// 手机端据此只请求一次、只回一次（见 core/Jobs.java）。
+// 手机端据此重放已完成的答案，手环只显示一次，重复帧也应答。
 
 // cfg 为空（首次运行 / 没有缓存）就不带这个字段：旧手机端只认 type，照样能回
 export function hello (cfg) {
@@ -24,6 +24,7 @@ export function hello (cfg) {
 export function chatReq (session, text, rid) {
   return {
     type: 'chat_req',
+    delivery: 1,
     session: String(session || 's0'),
     rid: String(rid || ''),
     text: String(text || '')
@@ -44,12 +45,15 @@ export function normalize (d) {
   if (typeof d === 'string') {
     try { return JSON.parse(d) } catch (e) { return { raw: d } }
   }
-  if (d instanceof ArrayBuffer || (d.byteLength && !d.type)) {
+  if ((typeof ArrayBuffer !== 'undefined' && d instanceof ArrayBuffer) || (d.byteLength && !d.type)) {
     try {
-      const u8 = new Uint8Array(d)
+      const u8 = d.buffer ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d)
       let s = ''
       for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i])
-      return JSON.parse(decodeURIComponent(escape(s)))
+      // Vela 部分运行时不提供 escape。ASCII 帧无需转码，其他字节按 UTF-8 解码。
+      return JSON.parse(decodeURIComponent(s.replace(/[%\x80-\xff]/g, function (c) {
+        return '%' + c.charCodeAt(0).toString(16)
+      })))
     } catch (e) { return null }
   }
   return d
@@ -71,11 +75,60 @@ export function readRes (msg) {
   return { ok: ok && !!text, text, rid, code: msg.code || 0, msg: msg.msg || '' }
 }
 
+// 与 Android 下行保持相同的上限。接收端只缓存当前问题，按序追加，不按对方给的 n 预分配。
+const MAX_PARTS = 128
+const MAX_REPLY = 65536
+
+function validPart (m) {
+  return m && m.type === 'res_part' && typeof m.i === 'number' && typeof m.n === 'number' &&
+    m.i === Math.floor(m.i) && m.i >= 0 &&
+    m.n === Math.floor(m.n) && m.n >= 2 && m.n <= MAX_PARTS && m.i < m.n &&
+    typeof m.data === 'string' && m.data.length > 0 && m.data.length <= 1800
+}
+
+// 收件确认丢失时，重复帧要补回对应片号。旧版整包未协商 delivery，无需回执。
+export function replayAck (msg, seenNext) {
+  if (!msg || !seenNext) return 0
+  if (msg.type === 'chat_res') return msg.delivery === 1 && seenNext === 1 ? 1 : 0
+  return validPart(msg) && msg.n === seenNext ? msg.i + 1 : 0
+}
+
+function completeReply (msg, rid, next) {
+  if (!msg || msg.rid !== rid || typeof msg.ok !== 'boolean') return null
+  // 新协议不能确认只有信封、没有业务内容的坏帧。旧版空正文保留原有错误提示。
+  if (next && (msg.ok ? typeof msg.text !== 'string' || !msg.text.trim() : typeof msg.msg !== 'string')) return null
+  const result = readRes(msg)
+  return result ? { partial: null, next, result } : null
+}
+
+// next 为已经收妥的这一片的序号 + 1。跳号、错会话或损坏的尾片不能推进手机发件箱。
+export function acceptReply (msg, rid, partial) {
+  if (!msg || !rid || msg.rid !== rid) return null
+  if (msg.type === 'chat_res') return completeReply(msg, rid, msg.delivery === 1 ? 1 : 0)
+  if (!validPart(msg)) return null
+  if (partial && (partial.rid !== rid || partial.n !== msg.n)) return null
+  const parts = partial ? partial.parts : []
+  const next = msg.i + 1
+  if (msg.i < parts.length) {
+    return parts[msg.i] === msg.data ? { partial, next, result: null } : null
+  }
+  if (msg.i !== parts.length) return null
+  const size = (partial ? partial.size : 0) + msg.data.length
+  if (size > MAX_REPLY) return null
+  const updated = parts.concat([msg.data])
+  if (next < msg.n) {
+    return { partial: { rid, n: msg.n, parts: updated, size }, next, result: null }
+  }
+  try {
+    return completeReply(JSON.parse(updated.join('')), rid, next)
+  } catch (e) { return null }
+}
+
 // hello_ack 归一：ready / provider / chips / cfg
 // hasChips 区分「手机端没带 chips 字段」（版本一致，别动本地缓存）和「带了但为空数组」（本地缓存清空）
 export function readHello (msg) {
   if (!msg || msg.type !== 'hello_ack') return null
-  const hasChips = msg.chips instanceof Array
+  const hasChips = Array.isArray(msg.chips)
   const chips = hasChips ? msg.chips.filter(function (c) { return typeof c === 'string' && c }) : []
   return {
     ready: msg.ready === true,
@@ -121,6 +174,14 @@ function isHalf (c) {
   return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
 }
 
+// 分片按码点切分，排版时同样不能在一个表情的高、低代理之间插入换行。
+function isPair (s, i) {
+  const high = s.charCodeAt(i)
+  if (high < 0xd800 || high > 0xdbff) return false
+  const low = s.charCodeAt(i + 1)
+  return low >= 0xdc00 && low <= 0xdfff
+}
+
 export function wrapText (text, lineW, measure) {
   const widthOf = measure || chWidth
   const limit = lineW === undefined ? LINE_W : lineW
@@ -130,13 +191,15 @@ export function wrapText (text, lineW, measure) {
   let w = 0
   const flush = function () { out.push(cur); cur = ''; w = 0 }
   for (let i = 0; i < src.length; i++) {
-    const c = src[i]
+    let c = src[i]
+    if (isPair(src, i)) c += src[++i]
     if (c === '\n') { flush(); continue }
     const cw = widthOf(c)
     if (w + cw > limit && cur.length > 0) {
-      if (NO_HEAD.indexOf(c) >= 0 && cur.length > 1) {
-        const moved = cur[cur.length - 1]
-        cur = cur.slice(0, cur.length - 1)
+      const last = cur.length - (isPair(cur, cur.length - 2) ? 2 : 1)
+      if (NO_HEAD.indexOf(c) >= 0 && last > 0) {
+        const moved = cur.slice(last)
+        cur = cur.slice(0, last)
         flush()
         cur = moved + c
         w = widthOf(moved) + cw
@@ -149,7 +212,11 @@ export function wrapText (text, lineW, measure) {
           cur = cur.slice(0, sp)
           flush()
           cur = rest + c
-          for (let k = 0; k < cur.length; k++) w += widthOf(cur[k])
+          for (let k = 0; k < cur.length; k++) {
+            let token = cur[k]
+            if (isPair(cur, k)) token += cur[++k]
+            w += widthOf(token)
+          }
           continue
         }
       }

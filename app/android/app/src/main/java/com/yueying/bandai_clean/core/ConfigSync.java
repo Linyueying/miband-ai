@@ -2,6 +2,7 @@ package com.yueying.bandai_clean.core;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import com.yueying.bandai_clean.XmsLink;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -29,13 +30,19 @@ public final class ConfigSync {
     }
 
     public static void pushHello(final Context ctx, String watchCfg) {
+        pushHello(ctx, watchCfg, null);
+    }
+
+    static void pushHello(final Context ctx, String watchCfg, String node) {
         final String json = helloAckJson(ctx, watchCfg);
         if (json == null) return;
-        PushHelper.pushRaw(ctx, json, new PushHelper.Callback() {
+        PushHelper.Callback callback = new PushHelper.Callback() {
             public void done(boolean ok, String msg) {
                 RequestLog.record(ctx, "hello:" + (ok ? "ok" : msg), ok ? 200 : 500);
             }
-        });
+        };
+        if (node == null) PushHelper.pushRaw(ctx, json, callback);
+        else XmsLink.sendTo(ctx, node, json, callback);
     }
 
     /**
@@ -113,13 +120,13 @@ public final class ConfigSync {
     }
 
     /** 手环探活（ping）的回音：链路通不通看这一条。 */
-    public static void pushPong(Context ctx, String rid) {
+    static void pushPong(Context ctx, String rid, String node) {
         try {
             JSONObject o = new JSONObject();
             o.put("type", "pong");
             o.put("rid", rid == null ? "" : rid);
             o.put("t", System.currentTimeMillis());
-            PushHelper.pushRaw(ctx, o.toString(), null);
+            XmsLink.sendTo(ctx, node, o.toString(), null);
         } catch (Throwable ignored) {
         }
     }

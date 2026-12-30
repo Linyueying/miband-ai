@@ -12,6 +12,7 @@ import com.yueying.bandai_clean.core.Jobs;
 import com.yueying.bandai_clean.core.Outbox;
 import com.yueying.bandai_clean.core.RequestLog;
 import com.yueying.bandai_clean.core.SecretStore;
+import com.yueying.bandai_clean.core.WatchRouter;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -40,7 +41,7 @@ public class ReliabilityTest {
 
     // ---------- 桩 Context / SharedPreferences ----------
 
-    static final Map<String, Map<String, String>> PREFS = new HashMap<>();
+    static final Map<String, Map<String, String>> PREFS = new java.util.concurrent.ConcurrentHashMap<>();
 
     static final class Sp implements SharedPreferences {
         final Map<String, String> m;
@@ -104,12 +105,7 @@ public class ReliabilityTest {
 
     static final class Ctx extends Context {
         public SharedPreferences getSharedPreferences(String name, int mode) {
-            Map<String, String> m = PREFS.get(name);
-            if (m == null) {
-                m = new HashMap<>();
-                PREFS.put(name, m);
-            }
-            return new Sp(m);
+            return new Sp(PREFS.computeIfAbsent(name, key -> new java.util.concurrent.ConcurrentHashMap<>()));
         }
 
         public Context getApplicationContext() { return this; }
@@ -268,10 +264,94 @@ public class ReliabilityTest {
         return t == null ? "<不发>" : t.optString("type", "<无 type>");
     }
 
+    private static JSONObject pending(String rid) {
+        String raw = ctx.getSharedPreferences("bandai_jobs", 0).getString("outbox", "[]");
+        JSONArray entries = new JSONArray(raw);
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.getJSONObject(i);
+            if (rid.equals(entry.getString("rid"))) return entry;
+        }
+        return null;
+    }
+
+    // 必须第一个运行，模拟手机进程刚重启，账本尚未加载。
+    private static void restart() {
+        long now = System.currentTimeMillis();
+        JSONArray jobs = new JSONArray()
+                .put(new JSONObject().put("ts", now).put("node", "A").put("state", "running")
+                        .put("session", "s").put("rid", "interrupted"))
+                .put(new JSONObject().put("ts", now).put("state", "done").put("res", "旧设备的答案")
+                        .put("session", "s").put("rid", "old-device"))
+                .put(new JSONObject().put("ts", now - 14400000).put("state", "done")
+                        .put("session", "s").put("rid", "expired"));
+        ctx.getSharedPreferences("bandai_jobs", 0).edit().putString("jobs", jobs.toString()).apply();
+        for (String id : List.of("interrupted", "old-device")) {
+            JSONObject request = new JSONObject(req("s", id, "进程重启")).put("delivery", 1);
+            WatchRouter.dispatch(ctx, request, "A");
+            JSONObject result = new JSONObject(pending(id).getString("json"));
+            ok("重启后明确报告中断 " + id, !result.getBoolean("ok")
+                    && result.getString("msg").contains("中断"), result.toString());
+            Outbox.remove(ctx, id);
+        }
+        eq("后台没有为中断请求再次调用供应商", 0, hits());
+        eq("旧任务不再永久处于 running", Jobs.LOST, Jobs.state(ctx, "interrupted"));
+        eq("过期回答不再重放", "", Jobs.state(ctx, "expired"));
+    }
+
+    private static void concurrentDelivery() throws Exception {
+        resetHits();
+        String id = "s9-1-88";
+        JSONObject request = new JSONObject(req("s9", id, "慢问题")).put("delivery", 1);
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            List<java.util.concurrent.Future<?>> runs = new ArrayList<>();
+            for (int i = 0; i < 64; i++) {
+                runs.add(workers.submit(() -> WatchRouter.dispatch(ctx, request, "A")));
+            }
+            for (var run : runs) run.get();
+        } finally {
+            workers.shutdownNow();
+        }
+        ok("并发重试任务完成", waitDone(id, 8000), id);
+        // 再重放一遍，确保即使工作线程尚未完成入箱，回包也已进入发件箱。
+        WatchRouter.dispatch(ctx, request, "A");
+        eq("64 次并发重发只请求一次", 1, hits());
+        eq("新手环启用逐片回执", true, pending(id).getBoolean("reliable"));
+        eq("绑定发送请求的设备", "A", pending(id).getString("node"));
+        long before = RequestLog.totalCount(ctx);
+        JSONObject receipt = new JSONObject().put("type", "res_ack").put("rid", id);
+        WatchRouter.dispatch(ctx, receipt.put("next", 1), "B");
+        for (Object invalid : new Object[]{-1, 0, 2, "1", 1.5, JSONObject.NULL}) {
+            WatchRouter.dispatch(ctx, receipt.put("next", invalid), "A");
+        }
+        ok("拒绝错设备和错误序号的 ACK", pending(id) != null, id);
+        WatchRouter.dispatch(ctx, receipt.put("next", 1), "A");
+        WatchRouter.dispatch(ctx, receipt, "A");
+        eq("确认后出箱，重复确认无副作用", null, pending(id));
+        eq("回执不写入模型用量", before, RequestLog.totalCount(ctx));
+        WatchRouter.dispatch(ctx, request, "B");
+        WatchRouter.dispatch(ctx, new JSONObject(request.toString()).put("session", "other"), "A");
+        eq("禁止跨设备和跨会话重放", null, pending(id));
+        WatchRouter.dispatch(ctx, request, "A");
+        eq("同一设备重放原文", Jobs.result(ctx, id), pending(id).getString("json"));
+        eq("重放不重新调用 HTTP", 1, hits());
+    }
+
     public static void main(String[] args) throws Exception {
         startServer();
+        try {
+            runTests();
+        } finally {
+            server.stop(0);
+            ((java.util.concurrent.ExecutorService) server.getExecutor()).shutdownNow();
+        }
+        if (fail > 0) throw new AssertionError("失败 " + fail + " 条");
+    }
+
+    private static void runTests() throws Exception {
         ctx = new Ctx();
         setupProvider("v1", "off");
+        restart();
 
         System.out.println("① 同一条 rid 重发：只发一次 HTTP，第二次重放答案");
         resetHits();
@@ -286,6 +366,7 @@ public class ReliabilityTest {
         sleep(400);
         eq("重发不再打 HTTP", 1, hits());
         ok("重发进发件箱（等链路补发）", Outbox.size(ctx) >= 1, "outbox=" + Outbox.size(ctx));
+        eq("老手环仍用普通整包", false, pending("rid-A1").getBoolean("reliable"));
 
         System.out.println("② 请求还在飞的时候重发：只 ack，不发第二次");
         resetHits();
@@ -558,10 +639,10 @@ public class ReliabilityTest {
         ok("isEncrypted 不认明文", !SecretStore.isEncrypted("sk-test"), "");
         ok("isEncrypted 不认 null", !SecretStore.isEncrypted(null), "");
 
+        System.out.println("㉓ 多线程重发和收件回执");
+        concurrentDelivery();
+
         System.out.println();
         System.out.println("结果：通过 " + pass + " 条，失败 " + fail + " 条");
-        server.stop(0);
-        System.out.flush();
-        System.exit(fail > 0 ? 1 : 0);
     }
 }

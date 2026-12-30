@@ -2,7 +2,7 @@
 // 覆盖：chat_req 带 rid、chat_ack 解析、chat_res 解析（含 ok=false / 空正文）、hello_ack
 import assert from 'node:assert'
 // 相对路径：测的是本工作区改的这份 proto.js，不是生产目录里的旧文件
-import { hello, chatReq, clearCtx, pong, normalize, readRes, readHello, readAck,
+import { hello, chatReq, clearCtx, pong, normalize, readRes, readHello, readAck, acceptReply, replayAck,
   draftBlocks, wrapText, LINE_W, LINE_H, BLOCK_PAD, BLOCK_LINES } from '../src/common/proto.js'
 
 // 数一下断言条数，末尾打印（改测试不用再手改这个数字）
@@ -19,10 +19,11 @@ assert.equal(req.type, 'chat_req')
 assert.equal(req.session, 's1712')
 assert.equal(req.text, '你好')
 assert.equal(req.rid, 's1712-1-12345')
+assert.equal(req.delivery, 1)
 
 // 缺参数也不能出 undefined
 const req2 = chatReq(null, null, null)
-assert.deepEqual(req2, { type: 'chat_req', session: 's0', rid: '', text: '' })
+assert.deepEqual(req2, { type: 'chat_req', session: 's0', rid: '', text: '', delivery: 1 })
 
 // 2. hello / clearCtx / pong
 assert.deepEqual(hello(), { type: 'hello' })
@@ -145,5 +146,50 @@ assert.ok(mLong.length > 1)
 for (let i = 0; i < mLong.length; i++) assert.ok(mLong[i].h <= BLOCK_LINES * LINE_H + BLOCK_PAD)
 assert.equal(mLong[0].mt, 6)
 assert.equal(mLong[1].mt, 0)
+
+// 17. 真正的 UTF-8 数据、非零偏移、百分号、无效字节。
+const answer = { type: 'chat_res', rid: 'r', ok: true, text: '100% 🎵\n你好\\"' }
+const raw = JSON.stringify(answer)
+const bytes = new TextEncoder().encode(raw)
+assert.deepEqual(normalize(bytes.buffer), answer)
+const view = Buffer.concat([Buffer.of(0), bytes, Buffer.of(0)])
+assert.deepEqual(normalize(new DataView(view.buffer, view.byteOffset + 1, bytes.length)), answer)
+assert.equal(normalize(new Uint8Array([34, 0xff, 34])), null)
+
+// 18. 单帧、分片、旧包和状态污染。第一片被接受后，非法尾片不会破坏已经收到的前缀。
+assert.equal(acceptReply(answer, 'r', null).next, 0)
+assert.equal(acceptReply({ ...answer, delivery: 1 }, 'r', null).next, 1)
+assert.equal(acceptReply(answer, 'other', null), null)
+assert.equal(acceptReply({ ...answer, ok: 'true' }, 'r', null), null)
+assert.equal(acceptReply({ ...answer, delivery: 1, text: '' }, 'r', null), null)
+assert.equal(acceptReply({ ...answer, delivery: 1, ok: false }, 'r', null), null)
+assert.equal(acceptReply({ ...answer, delivery: 1, ok: false, msg: '超时' }, 'r', null).next, 1)
+const first = { type: 'res_part', rid: 'r', i: 0, n: 2, data: raw.slice(0, 9) }
+const last = { ...first, i: 1, data: raw.slice(9) }
+for (const extra of [{ n: 129 }, { n: -1 }, { i: -1 }, { i: 0.1 }, { n: '2' }, { i: 1 },
+  { data: null }, { data: 'x'.repeat(1801) }, { data: '' }, { rid: 'other' }]) {
+  assert.strictEqual(acceptReply({ ...first, ...extra }, 'r', null), null)
+}
+const received = acceptReply(first, 'r', null)
+assert.equal(received.next, 1)
+assert.equal(received.result, null)
+const partial = received.partial
+assert.strictEqual(acceptReply(first, 'r', partial).partial, partial)
+assert.equal(acceptReply({ ...first, data: 'different' }, 'r', partial), null)
+assert.equal(acceptReply({ ...last, n: 3 }, 'r', partial), null)
+assert.equal(acceptReply({ ...last, data: '{' }, 'r', partial), null)
+assert.equal(acceptReply({ ...last, data: last.data.replace('"rid":"r"', '"rid":"x"') }, 'r', partial), null)
+assert.equal(acceptReply(last, 'r', { ...partial, size: 65536 }), null)
+const completed = acceptReply(last, 'r', partial)
+assert.equal(completed.next, 2)
+assert.equal(completed.partial, null)
+assert.deepEqual(completed.result, readRes(answer))
+assert.equal(replayAck(first, 2), 1)
+assert.equal(replayAck(last, 2), 2)
+assert.equal(replayAck(last, 3), 0)
+assert.equal(replayAck(answer, 1), 0)
+assert.equal(replayAck({ ...answer, delivery: 1 }, 1), 1)
+assert.deepEqual(wrapText('中🎵文', 30), ['中🎵', '文'])
+assert.deepEqual(wrapText('中🎵！', 30), ['中', '🎵！'])
 
 console.log('proto.js 全部 ' + CHECKS + ' 组断言通过')
