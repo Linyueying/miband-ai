@@ -78,8 +78,18 @@ class XmsDriver {
         void done(T value, String error);
     }
 
-    /** 每次尝试有自己的结算标记，迟到的成功和重复的失败都不能完成后一次尝试。 */
+    /** 普通调用超时后忽略迟到回调；注册生命周期操作则必须等待 SDK 实际结算。 */
     final <T> void call(long timeout, Supplier<Task<T>> start, Result<T> callback) {
+        callInternal(timeout, start, null, callback);
+    }
+
+    final <T> void callUntilSettled(long timeout, Supplier<Task<T>> start,
+                                    Runnable onTimeout, Result<T> callback) {
+        callInternal(timeout, start, onTimeout, callback);
+    }
+
+    private <T> void callInternal(long timeout, Supplier<Task<T>> start,
+                                  Runnable onTimeout, Result<T> callback) {
         class Attempt implements Runnable {
             boolean finished;
             void complete(T value, String error) {
@@ -88,7 +98,11 @@ class XmsDriver {
                 cancel(this);
                 callback.done(value, error);
             }
-            public void run() { complete(null, "SDK timeout"); }
+            public void run() {
+                if (finished) return;
+                if (onTimeout == null) complete(null, "SDK timeout");
+                else onTimeout.run(); // 未获回调不代表 SDK 已取消操作，继续等待唯一结算。
+            }
         }
         Attempt attempt = new Attempt();
         postDelayed(attempt, timeout);

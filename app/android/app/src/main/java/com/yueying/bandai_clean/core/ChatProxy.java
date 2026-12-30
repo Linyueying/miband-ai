@@ -16,6 +16,7 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.Charset;
+import java.util.function.Function;
 
 /**
  * v2 架构：手环只发「这一句」，手机端负责全部业务。
@@ -52,6 +53,11 @@ public final class ChatProxy {
     }
 
     static void handle(Context ctx, JSONObject request, String node) {
+        handle(ctx, request, node, ReplyDeadline::start);
+    }
+
+    static void handle(Context ctx, JSONObject request, String node,
+                       Function<Runnable, ReplyDeadline> deadlineFactory) {
         final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         final String session = request.optString("session", "s0");
         final String text = request.optString("text", "").trim();
@@ -81,21 +87,28 @@ public final class ChatProxy {
                 break;
         }
         ack(app, rid, node);
+        ReplyDeadline deadline = deadlineFactory.apply(() -> finishReply(app, rid,
+                err(rid, 0, "手机端请求超时，请确认后重新提问"), reliable, node));
         new Thread(() -> {
             String res;
             try {
                 if (text.isEmpty()) res = err(rid, 0, "空消息");
                 else if (!Jobs.awaitWrites(app)) res = err(rid, 0, "手机端无法保存任务");
-                else res = perform(app, rid, session, text);
+                else if (!deadline.open()) return;
+                else res = perform(app, rid, session, text, deadline);
             } catch (Throwable t) {
                 res = err(rid, 0, "手机端异常: " + t);
             }
-            if (reliable && res.length() > ReplyFrames.MAX_CHARS) {
-                res = err(rid, 0, "回答过长，请缩小问题范围后重试");
-            }
-            Jobs.finish(app, rid, res);
-            deliver(app, rid, res, reliable, node);
+            if (res != null && deadline.finishByWorker()) finishReply(app, rid, res, reliable, node);
         }, "BandAI-chat").start();
+    }
+
+    private static void finishReply(Context app, String rid, String res, boolean reliable, String node) {
+        if (reliable && res.length() > ReplyFrames.MAX_CHARS) {
+            res = err(rid, 0, "回答过长，请缩小问题范围后重试");
+        }
+        Jobs.finish(app, rid, res);
+        deliver(app, rid, res, reliable, node);
     }
 
     private static void deliver(Context app, String rid, String res, boolean reliable, String node) {
@@ -105,7 +118,7 @@ public final class ChatProxy {
 
     // ---------- 主流程 ----------
 
-    private static String perform(Context ctx, String rid, String session, String text) {
+    private static String perform(Context ctx, String rid, String session, String text, ReplyDeadline deadline) {
         JSONObject p = defaultProvider(ctx);
         if (p == null) {
             failLog(ctx, text, "", 0, "手机端还没配供应商");
@@ -162,25 +175,27 @@ public final class ChatProxy {
         }
 
         long reqStart = System.currentTimeMillis();
-        Hit hit = fetch(ctx, url, key, body);
+        Hit hit = fetch(ctx, url, key, body, deadline);
         int totalBytes = hit.bytes;
 
         // 400 降级：请求里带了思考字段、网关却不认这个字段（400 = 请求被拒、没有推理也就没有计费），
         // 去掉 thinking / reasoning_effort 重新组包，重试一次。成功就正常回话。
         // 只认 400、只试一次；5xx/429 的重试仍然只在 fetch() 里，这里不扩大。
         // 第二次还是 400 就走下面统一那段照原样报错（不吞错误）。
-        if (hit.code == 400 && hasThinkField) {
+        if (hit.code == 400 && hasThinkField && deadline.open()) {
             try {
                 JSONObject plain = new JSONObject(body);
                 plain.remove("thinking");
                 plain.remove("reasoning_effort");
                 note(ctx, "网关不认思考参数，已去掉后重试");
-                hit = fetch(ctx, url, key, plain.toString());
+                hit = fetch(ctx, url, key, plain.toString(), deadline);
                 totalBytes += hit.bytes;
             } catch (Throwable ignored) {
                 // 组包失败就保留第一次的 400，按原样报错
             }
         }
+        // 最后一次 HTTP 已返回才能占住最终完成权，超时后的晚到内容不得再写历史或回包。
+        if (!deadline.finishByWorker()) return null;
         long elapsedMs = Math.max(0L, System.currentTimeMillis() - reqStart);
 
         if (hit.code >= 400 || hit.raw == null) {
@@ -249,15 +264,16 @@ public final class ChatProxy {
      * 连接/写请求阶段就挂（连不上 / DNS / 路由 / 握手 / 连接被重置）和网关级 429/502/503/504。
      * 请求体已经发完之后的失败（读超时、读一半断开）不重试 —— 服务端很可能已经跑完并计费了。
      */
-    private static Hit fetch(Context ctx, String url, String key, String body) {
+    private static Hit fetch(Context ctx, String url, String key, String body, ReplyDeadline deadline) {
         Hit last = null;
         int totalBytes = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        for (int attempt = 0; attempt < MAX_ATTEMPTS && deadline.open(); attempt++) {
             if (attempt > 0) {
                 sleep(attempt == 1 ? 1500 : 3500);
                 note(ctx, "↻ 网络不好，重试第 " + attempt + " 次");
             }
-            Hit h = once(url, key, body);
+            if (!deadline.open()) break;
+            Hit h = once(url, key, body, deadline);
             totalBytes += h.bytes;
             h.bytes = totalBytes;
             if (h.raw != null && h.code > 0 && h.code < 400) return h;
@@ -269,11 +285,15 @@ public final class ChatProxy {
         return last != null ? last : new Hit();
     }
 
-    private static Hit once(String url, String key, String body) {
+    private static Hit once(String url, String key, String body, ReplyDeadline deadline) {
         Hit h = new Hit();
         HttpURLConnection conn = null;
+        Runnable abort = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
+            HttpURLConnection active = conn;
+            abort = active::disconnect;
+            if (!deadline.attach(abort)) return h;
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(12000);
@@ -281,8 +301,10 @@ public final class ChatProxy {
             conn.setRequestProperty("Content-Type", "application/json");
             if (key.length() > 0) conn.setRequestProperty("Authorization", "Bearer " + key);
             conn.setRequestProperty("Connection", "close");
+            if (!deadline.open()) return h;
             conn.connect();
             byte[] reqBytes = body.getBytes(UTF8);
+            if (!deadline.open()) return h;
             OutputStream os = conn.getOutputStream();
             os.write(reqBytes);
             os.flush();
@@ -291,7 +313,7 @@ public final class ChatProxy {
             h.phase = "read";
             h.code = conn.getResponseCode();
             InputStream is = h.code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            h.raw = read(is);
+            h.raw = read(is, deadline);
             if (h.raw != null && h.raw.length() > 0) h.bytes += h.raw.getBytes(UTF8).length;
             if (h.code >= 400 && (h.raw == null || h.raw.length() == 0)) h.err = "HTTP " + h.code;
         } catch (UnknownHostException e) {
@@ -308,6 +330,8 @@ public final class ChatProxy {
             try {
                 if (conn != null) conn.disconnect();
             } catch (Throwable ignored) {
+            } finally {
+                if (abort != null) deadline.detach(abort);
             }
         }
         return h;
@@ -472,13 +496,13 @@ public final class ChatProxy {
         }
     }
 
-    private static String read(InputStream is) {
+    private static String read(InputStream is, ReplyDeadline deadline) {
         if (is == null) return "";
         try {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int n;
-            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            while (deadline.open() && (n = is.read(buf)) > 0) bos.write(buf, 0, n);
             is.close();
             return new String(bos.toByteArray(), UTF8);
         } catch (Throwable t) {

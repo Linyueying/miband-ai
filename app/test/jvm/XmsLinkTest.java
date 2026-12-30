@@ -254,6 +254,46 @@ public final class XmsLinkTest {
                 "关闭监听后不发送自动回复，不重新启动");
     }
 
+    private static void uncertainRemoval() {
+        Fake d = new Fake();
+        XmsLink link = new XmsLink(new Ctx(), d);
+        link.ensureStarted();
+        d.nodes(A);
+        d.grant();
+        d.adds.get(0).succeed(null);
+        d.run();
+        link.setAutoListen(false);
+        link.setAutoListen(true);
+        d.advance(3300);
+        // 只有回调超时，旧 SDK 注销本身还在等待实际执行。
+        check(!link.isListening() && d.adds.size() == 1,
+                "未知注销期间不能重新注册同一设备");
+        link.tick();
+        check(d.adds.size() == 1 && d.removes.size() == 1, "仍在途的注销不能被重叠操作");
+        // 现在旧注销完成；只有这之后才允许建立新监听。
+        d.removes.get(0).succeed(null);
+        d.run();
+        check(d.adds.size() == 2, "迟到的确定注销结果应恢复同一设备");
+        d.adds.get(1).succeed(null);
+        d.run();
+        check(link.isListening(), "确定注销后才重新标记监听就绪");
+        link.setAutoListen(false);
+        link.setAutoListen(true);
+        d.advance(300);
+        d.removes.get(1).fail("temporary failure");
+        d.run();
+        check(!link.isListening() && d.adds.size() == 2, "注销失败不能当作已注销");
+        d.advance(5000);
+        link.tick();
+        d.run();
+        check(d.removes.size() == 3 && d.adds.size() == 2, "确定失败后可有界重试注销");
+        d.removes.get(2).succeed(null);
+        d.run();
+        d.adds.get(2).succeed(null);
+        d.run();
+        check(link.isListening(), "重试注销成功之后恢复监听");
+    }
+
     private static void cooldown() {
         Fake d = new Fake();
         XmsLink link = new XmsLink(new Ctx(), d);
@@ -301,6 +341,7 @@ public final class XmsLinkTest {
         sender();
         earlyReceipt();
         lifecycle();
+        uncertainRemoval();
         cooldown();
         System.out.println("XMS 虚拟链路测试通过 " + checks + " 项");
     }

@@ -13,6 +13,8 @@ import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -76,9 +78,14 @@ public final class XmsLink {
         boolean refreshAfterStop;
         boolean retryOnTick;
         long registeredAt;
+        boolean removing;
+        boolean removalTimedOut;
+        long retryRemoveAt;
         Registration(String id) { this.id = id; }
     }
     private Registration registration;
+    // SDK 注销按 nodeId 生效。未知状态的旧注销仍可能生效，禁止同设备重复注册。
+    private final Map<String, Registration> pendingRemovals = new HashMap<>();
 
     /** 传输层去重：同一份字节在 1.2s 内重复到达，只处理第一次。 */
     private String lastFrame = "";
@@ -219,6 +226,8 @@ public final class XmsLink {
         if (!autoListen() || registration != null) return;
         if (nodeId == null) {
             refresh();
+        } else if (waitForRemoval()) {
+            return;
         } else if (!permissionGranted) {
             if (!permissionDenied) requestPermission();
         } else {
@@ -263,7 +272,7 @@ public final class XmsLink {
                 lastInboundAt = lastProbeAt = lastHealAt = 0;
             }
             nodeName = selected == null ? null : selected.name;
-            lastError = "";
+            lastError = pendingRemovals.containsKey(nodeId) ? "等待旧监听注销确认" : "";
             log(selected == null ? "✗ 没有已连接设备（先在小米运动健康里连上手环）"
                     : "✓ 设备 " + nodes.size() + " 台，nodeId=" + nodeId + " name=" + nodeName);
             publish();
@@ -329,6 +338,7 @@ public final class XmsLink {
             fail("还没有设备");
             return;
         }
+        if (waitForRemoval()) return;
         launchPending = launch;
         Registration owner = new Registration(nodeId);
         registration = owner;
@@ -437,21 +447,48 @@ public final class XmsLink {
         if (!owner.starting) remove(owner);
     }
 
+    private boolean waitForRemoval() {
+        Registration old = pendingRemovals.get(nodeId);
+        if (old == null) return false;
+        if (!old.removing && driver.now() >= old.retryRemoveAt) remove(old);
+        return true;
+    }
+
+    private void resumeAfterRemoval(Registration owner, boolean refreshFirst) {
+        if (!autoListen() || registration != null || (owner.retryOnTick && !launchPending)) return;
+        if (refreshFirst) refresh();
+        else ensureStarted();
+    }
+
     private void remove(Registration owner) {
+        if (owner.removing) return;
+        pendingRemovals.put(owner.id, owner);
+        owner.removing = true;
+        owner.removalTimedOut = false;
         // XMS 在成功回调之后才写入注册标记，保留原有的 300ms 保护窗口。
         long delay = Math.max(0L, 300L - (driver.now() - owner.registeredAt));
-        driver.postDelayed(() -> driver.call(3000, () -> driver.remove(owner.id), (v, error) -> {
-            if (registration != owner) return;
-            registration = null;
-            if (error != null && !error.contains("you have not registered")) {
-                fail("removeListener 失败: " + error);
-            } else {
+        driver.postDelayed(() -> driver.callUntilSettled(3000, () -> driver.remove(owner.id), () -> {
+            owner.removalTimedOut = true;
+            // 其他设备可以继续接管，原设备仍等待真正注销的回调。
+            if (registration == owner) registration = null;
+            if (owner.id.equals(nodeId)) fail("旧监听注销尚未确认，等待 SDK 恢复");
+            resumeAfterRemoval(owner, owner.refreshAfterStop);
+        }, (v, error) -> {
+            if (pendingRemovals.get(owner.id) != owner) return;
+            owner.removing = false;
+            if (registration == owner) registration = null;
+            boolean confirmed = error == null || error.contains("you have not registered");
+            if (confirmed) {
+                pendingRemovals.remove(owner.id);
+                if (owner.id.equals(nodeId)) lastError = "";
                 log("已取消监听");
                 publish();
+            } else {
+                // 明确失败才能重试；不把失败当成已注销，不对在途操作重复发起注销。
+                owner.retryRemoveAt = driver.now() + 5000;
+                if (owner.id.equals(nodeId)) fail("旧监听注销未确认: " + error);
             }
-            if (!autoListen() || (owner.retryOnTick && !launchPending)) return;
-            if (owner.refreshAfterStop) refresh();
-            else if (nodeId != null) ensureStarted();
+            resumeAfterRemoval(owner, owner.refreshAfterStop && !owner.removalTimedOut);
         }), delay);
     }
 
